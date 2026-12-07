@@ -18,35 +18,51 @@ const rows = [
   sem('B2C', '1116', 400, 360, 190, 3), sem('B2C_TEL', '1116', 210, 210, 115, 3),
 ];
 
-test('dia: soma as duas linhas; antes da TEL não existe consolidado', () => {
+test('dia: soma as duas linhas; antes da TEL o dia vale só o C.O. (histórico) e é marcado', () => {
   const r = C.consolidar(rows);
   const d = Object.fromEntries(r.filter(x => x.tipo === 'DIA').map(x => [x.inicio, x]));
-  assert.deepStrictEqual(Object.keys(d).sort(), ['2026-11-16', '2026-11-17', '2026-11-18']);
+  assert.deepStrictEqual(Object.keys(d).sort(), ['2026-11-14', '2026-11-15', '2026-11-16', '2026-11-17', '2026-11-18']);
   assert.strictEqual(d['2026-11-16'].volume, 300);
   assert.strictEqual(d['2026-11-16'].total, 280);
   assert.strictEqual(d['2026-11-16'].ate, 140);
   assert.strictEqual(d['2026-11-16'].ns, 0.5);                                  // 140 ÷ 280
   assert.strictEqual(d['2026-11-18'].total, 10);                                 // C.O. zerado + TEL
-  assert.ok(r.every(x => x.segmento === 'CONSOLIDADO' && x.corte === 5 && x.base === 'ATENDIDAS' && x.consolidado));
+  // antes da TEL (14 e 15): só o C.O., marcado; sem as partes CO × TEL
+  assert.deepStrictEqual([d['2026-11-14'].volume, d['2026-11-14'].total, d['2026-11-14'].ate, d['2026-11-14'].soCo, d['2026-11-14'].pre], [100, 90, 80, true, 1]);
+  assert.strictEqual(d['2026-11-15'].ns, 0.7778);                               // 70 ÷ 90, só o C.O.
+  assert.deepStrictEqual(d['2026-11-14'].tel, { volume: 0, total: 0, ate: 0 });
+  assert.ok(!d['2026-11-16'].soCo && d['2026-11-16'].pre === 0);
+  assert.ok(r.every(x => x.segmento === 'CONSOLIDADO' && x.corte === 5 && x.base === 'ATENDIDAS' && x.consolidado && x.desde === '2026-11-16'));
 });
 
-test('mês e semana: soma dos dias consolidados e INCOMPLETO quando a TEL só cobre parte', () => {
+test('mês e semana: o mês leva o histórico (C.O. antes da TEL); as partes CO × TEL só os dias da TEL', () => {
   const r = C.consolidar(rows);
   const m = r.find(x => x.tipo === 'MES');
-  assert.strictEqual(m.dias, 3);                                                 // só os dias com TEL (16 a 18), não os 5 do C.O.
+  assert.strictEqual(m.dias, 5);                                                 // os 5 dias do C.O. (14 e 15 só C.O.; 16 a 18 com TEL)
   assert.strictEqual(m.diasPeriodo, 30);
-  assert.strictEqual(m.completo, false);
-  assert.strictEqual(m.volume, 300 + 300 + 10);
-  assert.strictEqual(m.total, 280 + 280 + 10);
-  assert.strictEqual(m.ate, 140 + 160 + 5);
+  assert.strictEqual(m.completo, false);                                         // mês em aberto, como o C.O.
+  assert.strictEqual(m.volume, 600 + 210);
+  assert.strictEqual(m.total, 540 + 210);
+  assert.strictEqual(m.ate, 340 + 115);
   assert.strictEqual(m.periodo, 'NOV*');
-  // a parte de cada um nos mesmos 3 dias (e não nos 5 dias do C.O. no mês)
+  // as partes e os cards da TEL: só nos 3 dias da TEL (o C.O. nos mesmos dias)
   assert.deepStrictEqual(m.co, { volume: 200 + 200 + 0, total: 180 + 180 + 0, ate: 90 + 100 + 0 });
   assert.deepStrictEqual(m.tel, { volume: 210, total: 210, ate: 115 });
-  assert.strictEqual(m.co.total + m.tel.total, m.total);
+  assert.deepStrictEqual([m.diasTel, m.pre, m.soCo], [3, 2, false]);              // mês que atravessa o início da TEL: 2 dias só C.O.
   const s = r.find(x => x.tipo === 'SEMANA');
   assert.strictEqual(s.dias, 3);
   assert.strictEqual(s.completo, false);
+  assert.deepStrictEqual([s.pre, s.soCo], [0, false]);
+});
+
+test('período inteiro antes da TEL: só o C.O., marcado (o histórico de semanas e meses não some)', () => {
+  const rs = [...[1, 2, 3, 4, 5, 6, 7].map(d => dia('B2C', d, 100, 90, 80)), ...[1, 2, 3, 4, 5, 6, 7].map(d => dia('B2C_TEL', d, 0, 0, 0)),
+    sem('B2C', '1101', 700, 630, 560), sem('B2C_TEL', '1101', 0, 0, 0),
+    ...[16, 17].map(d => dia('B2C', d, 100, 90, 80)), ...[16, 17].map(d => dia('B2C_TEL', d, 50, 50, 40))];
+  rs.filter(x => x.tipo === 'SEMANA').forEach(x => { x.completo = true; x.dias = 7; });
+  const w = C.consolidar(rs).find(x => x.tipo === 'SEMANA');
+  assert.deepStrictEqual([w.total, w.ate, w.ns, w.dias, w.completo, w.soCo, w.pre, w.diasTel], [630, 560, 0.8889, 7, true, true, 7, 0]);
+  assert.deepStrictEqual(w.tel, { volume: 0, total: 0, ate: 0 });
 });
 
 test('período completo dos dois: sem asterisco e igual à soma das linhas do período', () => {
@@ -88,15 +104,30 @@ test('mesma versão do app, do service worker e dos outros módulos; arquivo no 
   assert.ok(ler('index.html').includes('<script src="consolidado.js"></script>'));
 });
 
-test('TEL com linhas zeradas antes de começar não vira "consolidado só do C.O."; dia zerado DEPOIS do início conta', () => {
+test('TEL com linhas zeradas antes de começar vale zero (dia só C.O.); dia zerado DEPOIS do início conta como dia da TEL', () => {
   const r = C.consolidar(rows);
-  assert.ok(!r.some(x => x.tipo === 'DIA' && x.inicio < '2026-11-16'));
+  assert.ok(r.filter(x => x.tipo === 'DIA' && x.inicio < '2026-11-16').every(x => x.soCo));
   const rs = rows.map(x => x.segmento === 'B2C_TEL' && x.inicio === '2026-11-17' && x.tipo === 'DIA' ? { ...x, volume: 0, total: 0, ate: 0, semDados: true } : x);
   const d17 = C.consolidar(rs).find(x => x.tipo === 'DIA' && x.inicio === '2026-11-17');
   assert.strictEqual(d17.total, 180);                                            // só o C.O., mas o dia entra
+  assert.ok(!d17.soCo);                                                          // e conta como dia da TEL (a TEL já existia)
   assert.deepStrictEqual(C.consolidar(rows.map(x => x.segmento === 'B2C_TEL' ? { ...x, volume: 0, total: 0, ate: 0 } : x)), []);   // TEL sem nenhuma chamada
 });
 
 test('v3.15.0: cada linha do consolidado traz "desde" (primeiro dia da TEL com chamadas)', () => {
   for (const x of C.consolidar(rows)) assert.strictEqual(x.desde, '2026-11-16');
+});
+
+test('período antigo, sem as linhas de dia no arquivo (só 49 dias): o mês e a semana inteiros antes da TEL vêm da linha do C.O.', () => {
+  const mesAnt = { ...mes('B2C', 31, 150000, 90000, 72000), ordem: '120260901', periodo: 'Set', inicio: '2026-09-01', fim: '2026-09-30', dias: 30, diasPeriodo: 30, completo: true };
+  const semAnt = { ...sem('B2C', '0907', 7000, 6300, 5600), ordem: '220260907', periodo: '07/09 a 13/09', inicio: '2026-09-07', fim: '2026-09-13', dias: 7, completo: true };
+  const man = { qtd: 40, ate5: 30, hum: 15, rob: 25 }, ant = { ...mesAnt, man, sem: { total: 90000 - 40, ate: 72000 - 30 } };
+  const r = C.consolidar([...rows, ant, semAnt]);
+  const m = r.find(x => x.tipo === 'MES' && x.inicio === '2026-09-01'), w = r.find(x => x.tipo === 'SEMANA' && x.inicio === '2026-09-07');
+  assert.deepStrictEqual([m.volume, m.total, m.ate, m.ns, m.dias, m.completo, m.soCo, m.periodo], [150000, 90000, 72000, 0.8, 30, true, true, 'Set']);
+  assert.deepStrictEqual([m.co, m.tel], [{ volume: 0, total: 0, ate: 0 }, { volume: 0, total: 0, ate: 0 }]);   // sem cards CO × TEL
+  assert.deepStrictEqual(m.man, man);
+  assert.deepStrictEqual(m.sem, { total: 89960, ate: 71970 });                                              // sem manobra = o C.O. sem manobra (a TEL não existia)
+  assert.deepStrictEqual([w.total, w.ate, w.soCo, w.completo], [6300, 5600, true, true]);
+  assert.strictEqual(r.filter(x => x.tipo === 'MES').length, 2);                                            // Set (histórico) e Nov (a TEL começou nele)
 });

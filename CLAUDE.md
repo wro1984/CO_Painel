@@ -216,3 +216,12 @@ As manobras do Magic (**humano e robô**) entram no NS do **C.O.**, como no PBI:
 - **A mesma conta existe no MAPI para o e-mail** (`ns_manobra_ns.ajustar_linhas`); os números de `ferramentas/manobra_ns.test.js` e de `tests/test_ns_manobra_ns.py` (MAPI) são idênticos. Mudou a regra aqui? Mude lá junto.
 - Teste em tela: modo `?mapi` (iframe) com o TXT de `dados_teste.py --tel-desde` e o JSON da manobra inventado; `ferramentas/pacote.py --manobra-ns`.
 - **Manobra offline igual ao BI (07/12/2026):** o campo `manobra` (quem atendeu) vem com `regra: 2` quando o MAPI usa a view do analista (humano + robô, dia de finalização; volume = atendidas = manobras finalizadas). Com `regra: 2`, `frentes.js` confere o **total** (humano + robô) com a linha da Manobra do TXT, os cartões da aba dizem "Manobras" (sem "· humano") e o Acionamentos soma as manobras finalizadas; sem `regra` (campo antigo) tudo continua como antes (confere só o humano, "solicitações"). Testes: `ferramentas/frentes.test.js`.
+
+## B2C com histórico de volta (v3.17.1, 07/12/2026) — reverte parte da v3.14.1
+
+A v3.14.1 fez o B2C (CONSOLIDADO) começar em 16/11 e a aba perdeu os 6 meses de Semana e Mês. Agora `consolidado.js` **mantém todo o histórico do C.O.**: antes do primeiro dia da TEL com chamadas (`desde`) o dia vale **só o C.O.** (TEL = zero),
+marcado com `soCo`/`pre` (dia, semana ou mês inteiramente antes da TEL: `soCo`; o que atravessa o início: `pre` = dias só C.O.).
+- Semana e mês **inteiros antes da TEL** vêm da **própria linha do C.O.** (o arquivo só traz 49 dias de DIA, mas 7 meses e 7 semanas); os que atravessam o início somam os dias.
+- As partes `co` e `tel` (cards CO × TEL, Acionamentos, chamadas por frente, canais) continuam **só dos dias da TEL** (`diasTel`; `canais.js`/`frentes.js` comparam com `diasTel`). Período `soCo`: sem esses cards.
+- Etiqueta no KPI do NS: "só C.O." ou "TEL desde dd/mm" (`tagTel()` em `app.js`). A manobra no NS (`man`/`sem`) vale também nos dias de antes da TEL (é do C.O.).
+- O e-mail faz o mesmo (`ns_email.consolidar_b2c`: `INICIO_TEL`, `PRE_TEL`). Mudou aqui? Mude lá.

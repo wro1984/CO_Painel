@@ -1,7 +1,7 @@
 /* NS Painel — app (v3.2: dados criptografados publicados pelo MAPI, com acesso aprovado) */
 (function () {
   'use strict';
-  const APP_VERSION = '3.17.0';
+  const APP_VERSION = '3.17.1';
   const P = window.NSData;
   const K = window.NSCripto;
   // Problemas sistêmicos (sistemas.js): só com a mesma versão do app (evita misturar arquivos de versões diferentes)
@@ -546,6 +546,9 @@
       <div class="small muted" style="margin-top:6px">Em cada célula: NS e, embaixo, ${r2 ? 'as manobras' : 'as solicitações'}.</div></div>`;
   }
 
+  // B2C com histórico (v3.17.1): antes de o dia em que a TEL começou (consolidado.js `desde`), o B2C é só o C.O.; o período inteiro antes dela leva "só C.O." e o que a atravessa, "TEL desde dd/mm"
+  const tagTel = r => r && r.segmento === 'CONSOLIDADO' && r.desde && r.soCo ? ' <span class="prov">só C.O.</span>'
+    : r && r.segmento === 'CONSOLIDADO' && r.desde && r.pre > 0 ? ` <span class="prov">TEL desde ${fmtData(r.desde).slice(0, 5)}</span>` : '';
   const tagConsolida = sel0 => (basesAtencao() && !sel0 ? ' <span class="prov">base desatualizada</span>' : '');
 
   function redesenharPainel() {
@@ -888,7 +891,7 @@
   // cada card traz o NS do período, a variação contra o período anterior e as atendidas. O consolidado soma os dois (no corte ÷ atendidas).
   function cardCoTel(cur, prev) {
     const sg = segAtual(); const atual = snaps[0];
-    if (!atual || !cur || (sg !== 'B2C' && sg !== 'B2C_TEL' && sg !== 'CONSOLIDADO')) return '';
+    if (!atual || !cur || (sg !== 'B2C' && sg !== 'B2C_TEL' && sg !== 'CONSOLIDADO') || cur.soCo) return '';
     const acha = (seg, ordem) => ordem ? rowsAtual().find(r => segDe(r) === seg && r.ordem === ordem && !r.semDados && r.total > 0) : null;   // rowsAtual: o C.O. já com a manobra
     // no consolidado, o C.O. e a TEL são a parte de cada um NOS MESMOS DIAS do consolidado (mês em que a TEL começou no meio: 8 dias, não 23)
     const achaCons = ordem => ordem ? rowsAtual().find(r => r.segmento === 'CONSOLIDADO' && r.ordem === ordem && !r.semDados && r.total > 0) : null;
@@ -950,7 +953,7 @@
   // Seguem o período escolhido (dia, semana, mês). Acionamentos = recebidas do CO + da TEL + solicitações da Manobra (humano + robô).
   // A Manobra vem do campo opcional "manobra" do dados.json, somada só nos dias que o consolidado cobre; sem ela o Acionamentos mostra "—".
   function cardsB2C(cur, prev) {
-    if (segAtual() !== 'CONSOLIDADO' || !cur || !cur.co || !cur.tel) return '';
+    if (segAtual() !== 'CONSOLIDADO' || !cur || !cur.co || !cur.tel || cur.soCo) return '';       // período só C.O. (antes da TEL): sem CO × TEL, Acionamentos nem canais
     const man = FRT && frentesInfo ? FRT.doPeriodo(frentesInfo, cur) : null;
     const manP = FRT && frentesInfo && prev ? FRT.doPeriodo(frentesInfo, prev) : null;
     const ac = FRT ? FRT.acionamentos(cur, man) : null, acP = FRT && prev ? FRT.acionamentos(prev, manP) : null;
@@ -1038,7 +1041,7 @@
     const sNs = dPP == null ? 'sem período anterior' : `${pp(dPP)}${vsPrev}`;
     const dMeta = cur.ns == null ? null : difPP(cur.ns, cur.meta);
     const k = `
-        <div class="${kc} kns"><div class="l">NS ${corteAtual()} min${hum}${cur.man ? ' · com manobra' : ''}${tagConsolida(selRow)}</div><div class="v">${fmtPct(cur.ns)}</div><div class="s">${sNs}</div></div>
+        <div class="${kc} kns"><div class="l">NS ${corteAtual()} min${hum}${cur.man ? ' · com manobra' : ''}${tagTel(cur)}${tagConsolida(selRow)}</div><div class="v">${fmtPct(cur.ns)}</div><div class="s">${sNs}</div></div>
         <div class="${kc} kvol"><div class="l">${rotVol}${hum}${tagConsolida(selRow)}</div><div class="v">${fmtInt(cur.volume)}</div><div class="s">${sVol}</div></div>
         <div class="${kc} kdist"><div class="l">Distância da meta</div><div class="v">${dMeta == null ? '—' : pp(dMeta)}</div><div class="s">${cur.status ? `<span class="pill ${cur.status}">${stNome(cur.status)}</span>` : ''}</div></div>
         <div class="${kc} kper"><div class="l">${t === 'DIA' && filtroDia != null && !selRow ? WD_ULTIMO[filtroDia] : tituloPeriodo(t, !!selRow)}</div><div class="v">${esc(valorPeriodo(cur))}</div><div class="s">${situacaoPeriodo(cur)}</div></div>`;

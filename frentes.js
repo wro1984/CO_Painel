@@ -13,7 +13,7 @@
  */
 (function (root) {
   'use strict';
-  const VERSAO = '3.17.0';
+  const VERSAO = '3.17.1';
   const SEGMENTO = 'B2C_MANOBRA';
   const ISO = /^\d{4}-\d{2}-\d{2}$/;
   const trio = a => Array.isArray(a) && a.length === 3 && a.every(n => Number.isInteger(n) && n >= 0) && a[1] <= a[0] && a[2] <= a[1];
@@ -61,7 +61,7 @@
     const ini = r.desde && r.desde > r.inicio ? r.desde : r.inicio;
     const s = somar(dados, ini, r.fim);
     if (!s.dias) return null;
-    return { vol: s.t.vol, hum: s.h.at, rob: s.r.at, dias: s.dias, completo: s.dias === r.dias, regra: s.regra };
+    return { vol: s.t.vol, hum: s.h.at, rob: s.r.at, dias: s.dias, completo: s.dias === (r.diasTel != null ? r.diasTel : r.dias), regra: s.regra };
   }
   // Acionamentos = chamadas recebidas do CO + da TEL + solicitações da Manobra (humano + robô); null se a Manobra não cobre o período
   function acionamentos(r, man) {
