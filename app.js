@@ -528,9 +528,10 @@
     const cab = [['Total', 'tot'], ['Humano', 'hum'], ['Robô', 'rob']].map(([n, c]) => `<div class="h ${c}">${n}</div>`).join('');
     const linha = (rot, fn, cls = '') => `<div class="r ${cls}">${rot}</div>` + [s.t, s.h, s.r].map(f => `<div class="c ${cls}">${fn(f)}</div>`).join('');
     const ph = FRT.parte(s.h, s.t), pr = FRT.parte(s.r, s.t);
+    const r2 = s.regra === 2;                                                    // regra do BI: manobras finalizadas (humano + robô); volume = atendidas
     const pct = v => v == null ? '—' : p1(v) + '%';
-    const barra = ph == null ? '' : `<div class="fr-bar" role="img" aria-label="Humano ${pct(ph)} e robô ${pct(pr)} das solicitações"><span class="h" style="width:${(ph * 100).toFixed(2)}%"></span><span class="r" style="width:${(pr * 100).toFixed(2)}%"></span></div>
-      <div class="fr-leg"><span><i class="h"></i>Humano ${pct(ph)}</span><span><i class="r"></i>Robô ${pct(pr)}</span><small>das solicitações</small></div>`;
+    const barra = ph == null ? '' : `<div class="fr-bar" role="img" aria-label="Humano ${pct(ph)} e robô ${pct(pr)} ${r2 ? 'das manobras' : 'das solicitações'}"><span class="h" style="width:${(ph * 100).toFixed(2)}%"></span><span class="r" style="width:${(pr * 100).toFixed(2)}%"></span></div>
+      <div class="fr-leg"><span><i class="h"></i>Humano ${pct(ph)}</span><span><i class="r"></i>Robô ${pct(pr)}</span><small>${r2 ? 'das manobras' : 'das solicitações'}</small></div>`;
     const linhas = [...items].reverse().map(r => {
       const x = frentesPeriodo(r);
       const cel = f => x ? `<td>${nsFrente(f, r.meta)}<small class="fr-v">${fmtInt(f.vol)}</small></td>` : '<td class="nd">—</td>';
@@ -539,10 +540,10 @@
     return `<div class="card frentes"><h2>Quem atendeu na Manobra</h2>
       <div class="fr-sub">${esc(P.rotulo(cur))} · humano, robô e os dois juntos</div>
       ${barra}
-      <div class="fr-grid" role="table" aria-label="Total, humano e robô"><div></div>${cab}${linha('NS ' + corte + ' min', f => nsFrente(f, meta), 'ns')}${linha('Solicitações', f => fmtInt(f.vol))}${linha('Atendidas', f => fmtInt(f.at))}${linha('Em ' + corte + ' min', f => fmtInt(f.cor))}</div>
-      <div class="small muted" style="margin-top:8px">NS = atendidas em até ${corte} min ÷ atendidas. <b>Humano</b> é o NS da Manobra (os mesmos números dos cartões acima); <b>Robô</b> é a automação e não entra nesse NS; <b>Total</b> soma os dois.</div>
+      <div class="fr-grid" role="table" aria-label="Total, humano e robô"><div></div>${cab}${linha('NS ' + corte + ' min', f => nsFrente(f, meta), 'ns')}${r2 ? linha('Manobras', f => fmtInt(f.vol)) : linha('Solicitações', f => fmtInt(f.vol)) + linha('Atendidas', f => fmtInt(f.at))}${linha('Em ' + corte + ' min', f => fmtInt(f.cor))}</div>
+      <div class="small muted" style="margin-top:8px">${r2 ? `Regra do BI (manobras finalizadas, por dia de finalização): NS = manobras com espera até ${corte} min ÷ manobras. <b>Total</b> = humano + robô (os mesmos números dos cartões acima).` : `NS = atendidas em até ${corte} min ÷ atendidas. <b>Humano</b> é o NS da Manobra (os mesmos números dos cartões acima); <b>Robô</b> é a automação e não entra nesse NS; <b>Total</b> soma os dois.`}</div>
       <div style="overflow-x:auto;margin-top:8px"><table class="conf tsel fr-tab"><thead><tr><th>${t === 'DIA' ? 'DIA' : t === 'SEMANA' ? 'SEMANA' : 'MÊS'}</th><th>TOTAL</th><th>HUMANO</th><th>ROBÔ</th></tr></thead><tbody>${linhas}</tbody></table></div>
-      <div class="small muted" style="margin-top:6px">Em cada célula: NS e, embaixo, as solicitações.</div></div>`;
+      <div class="small muted" style="margin-top:6px">Em cada célula: NS e, embaixo, ${r2 ? 'as manobras' : 'as solicitações'}.</div></div>`;
   }
 
   const tagConsolida = sel0 => (basesAtencao() && !sel0 ? ' <span class="prov">base desatualizada</span>' : '');
@@ -975,7 +976,7 @@
         <div class="ac-v"><b>${pt(ac.total)}</b>${dl(ac.total, acP && acP.total, true)}${prev ? `<small class="muted">${vs.trim()}${aviso}</small>` : ''}</div>
         <div class="seg3" role="img" aria-label="CO, TEL e Manobra Off"><span style="width:${w(ac.co)}%;background:var(--p700)"></span><span style="width:${w(ac.tel)}%;background:var(--azulB)"></span><span style="width:${w(ac.man)}%;background:var(--rosa)"></span></div>
         <div class="leg3"><span><i style="background:var(--p700)"></i>CO ${pt(ac.co)} · ${pct(ac.co, ac.total)}</span><span><i style="background:var(--azulB)"></i>TEL ${pt(ac.tel)} · ${pct(ac.tel, ac.total)}</span><span><i style="background:var(--rosa)"></i>Manobra ${pt(ac.man)} · ${pct(ac.man, ac.total)}</span></div>
-        <div class="small muted">Acionamentos = chamadas recebidas (CO + TEL) + solicitações de Manobra Off (humano e robô).</div></div>`;
+        <div class="small muted">Acionamentos = chamadas recebidas (CO + TEL) + ${man && man.regra === 2 ? 'manobras finalizadas' : 'solicitações'} de Manobra Off (humano e robô).</div></div>`;
     } else {
       acionamentos = `<div class="card cardac"><h2>Acionamentos · ${rot}</h2>
         <div class="ac-v"><b>—</b></div>
@@ -1011,7 +1012,7 @@
       const mp = manP && manP.completo ? manP : null;
       const dm = (a, b, inv) => comp && mp ? dl(a, b, inv) : '<span class="dlt neu">—</span>';
       manobra = `<div class="card frentes cardman"><h2>Manobra Off · ${rot}</h2>
-        <div class="tri">${bx('man', 'Manobras', pt(man.vol), dm(man.vol, mp && mp.vol, true), 'solicitações')}${bx('hum', 'Por humano', pt(man.hum), dm(man.hum, mp && mp.hum, false), `<b>${pct(man.hum, man.vol)}</b> das manobras`)}${bx('rob', 'Por robô', pt(man.rob), dm(man.rob, mp && mp.rob, false), `<b>${pct(man.rob, man.vol)}</b> das manobras`)}</div>
+        <div class="tri">${bx('man', 'Manobras', pt(man.vol), dm(man.vol, mp && mp.vol, true), man.regra === 2 ? 'finalizadas' : 'solicitações')}${bx('hum', 'Por humano', pt(man.hum), dm(man.hum, mp && mp.hum, false), `<b>${pct(man.hum, man.vol)}</b> das manobras`)}${bx('rob', 'Por robô', pt(man.rob), dm(man.rob, mp && mp.rob, false), `<b>${pct(man.rob, man.vol)}</b> das manobras`)}</div>
         ${ph == null ? '' : `<div class="fr-bar" style="margin-top:10px" role="img" aria-label="Humano ${pct(man.hum, man.vol)} e robô ${pct(man.rob, man.vol)}"><span class="h" style="width:${(ph * 100).toFixed(2)}%"></span><span class="r" style="width:${(pr * 100).toFixed(2)}%"></span></div>
         <div class="fr-leg"><span><i class="h"></i>Humano ${pct(man.hum, man.vol)}</span><span><i class="r"></i>Robô ${pct(man.rob, man.vol)}</span>${sem ? `<small>${pt(sem)} sem atendimento</small>` : ''}</div>`}
         <div class="small muted">${man.completo ? '' : `Manobra com dados em ${man.dias} de ${cur.dias} dias deste período. `}O detalhe (NS, tempo, por período) fica na aba Manobra offline.</div></div>`;
@@ -1026,7 +1027,9 @@
     const prev = ic > 0 ? serie[ic - 1] : null;
     const dPP = prev && cur.ns != null && prev.ns != null ? difPP(cur.ns, prev.ns) : null;
     const kc = selRow ? 'kpi ksel' : 'kpi';
-    const hum = frentesPeriodo(cur) ? ' · humano' : '';   // aba da Manobra com a divisão: os cartões são só do humano
+    const frNow = frentesPeriodo(cur);
+    const hum = frNow && frNow.regra !== 2 ? ' · humano' : '';   // aba da Manobra com a divisão (regra antiga): os cartões são só do humano
+    const rotVol = frNow ? (frNow.regra === 2 ? 'Manobras' : 'Solicitações') : 'Chamadas recebidas';   // regra do BI (2): manobras finalizadas, humano + robô
     // 4 cards no mesmo padrão: título · valor · comparação com o período anterior
     // 1) NS  2) Chamadas recebidas (total do período, sem média)  3) Distância da meta + situação  4) Período
     const vsPrev = prev ? ` vs ${esc(nomePrev(t, prev))}` : '';
@@ -1036,7 +1039,7 @@
     const dMeta = cur.ns == null ? null : difPP(cur.ns, cur.meta);
     const k = `
         <div class="${kc} kns"><div class="l">NS ${corteAtual()} min${hum}${cur.man ? ' · com manobra' : ''}${tagConsolida(selRow)}</div><div class="v">${fmtPct(cur.ns)}</div><div class="s">${sNs}</div></div>
-        <div class="${kc} kvol"><div class="l">${hum ? 'Solicitações' : 'Chamadas recebidas'}${hum}${tagConsolida(selRow)}</div><div class="v">${fmtInt(cur.volume)}</div><div class="s">${sVol}</div></div>
+        <div class="${kc} kvol"><div class="l">${rotVol}${hum}${tagConsolida(selRow)}</div><div class="v">${fmtInt(cur.volume)}</div><div class="s">${sVol}</div></div>
         <div class="${kc} kdist"><div class="l">Distância da meta</div><div class="v">${dMeta == null ? '—' : pp(dMeta)}</div><div class="s">${cur.status ? `<span class="pill ${cur.status}">${stNome(cur.status)}</span>` : ''}</div></div>
         <div class="${kc} kper"><div class="l">${t === 'DIA' && filtroDia != null && !selRow ? WD_ULTIMO[filtroDia] : tituloPeriodo(t, !!selRow)}</div><div class="v">${esc(valorPeriodo(cur))}</div><div class="s">${situacaoPeriodo(cur)}</div></div>`;
     const fd = t === 'DIA' ? filtroDia : null;
