@@ -52,6 +52,9 @@ IPTBM (Oracle) ──► MAPI (servidor interno) ──► dados.json CRIPTOGRAF
      da origem .242). Só informa: **não muda nenhum número do NS** nem o TXT. `frentes.js` lê, soma por período e **confere**: o humano daqui tem que
      bater com a linha da Manobra (`B2C_MANOBRA`) do TXT (volume, atendidas, no corte); se não bater, ou o formato for outro, o bloco não aparece.
      Só aparece no segmento `B2C_MANOBRA`; B2C e COE nunca o usam. Fica só na memória. Erro aqui nunca bloqueia o NS;
+   - campo **opcional** `manobra_ns:{iv,ct}` (desde a v3.17.0): JSON da **manobra que entra no NS do C.O.** (`{v:1, inicio, ate, corte_min, dias:[{d, h:[qtd, até5], r:[qtd, até5]}]}`; `h` = humano, `r` = robô,
+     por dia de finalização), cifrado com a **mesma chave** de `dados` e um `iv` próprio. Vem do MAPI (`ns_manobra_ns.geral_json`, view do analista no .242). **Muda o NS exibido do C.O. e do B2C** (ver abaixo),
+     mas **não o TXT**: `manobra_ns.js` refaz o ajuste na memória (`rowsAtual()`). Sem o campo ou com formato desconhecido o app mostra o NS de antes. O campo fica guardado no aparelho (registro `manobra_ns`) e é apagado na saída;
    - campo **opcional** `hub:{acessos:{id_hub:{salt, iv, ct}}}` (desde a v3.8.0, login único): a chave dos dados embrulhada
      com a chave do **HUB dos apps** de quem tem o NS Painel no perfil. `id_hub` = SHA-256 de `"hub:" + MATRÍCULA`, `salt`
      = o do HUB. O app lê a credencial que o HUB guardou no IndexedDB `co-hub-acesso` (mesmo endereço) e **só lê**:
@@ -82,6 +85,7 @@ IPTBM (Oracle) ──► MAPI (servidor interno) ──► dados.json CRIPTOGRAF
 | Tela de login | `renderLogin()` em `app.js` |
 | Card de problemas sistêmicos (matriz, lista, detalhe) | `sistemas.js` (dados: `sistemasDoPacote()` em `app.js`) |
 | Bloco "Quem atendeu na Manobra" (humano × robô × total) e os rótulos "· humano" dos cartões da Manobra | `cardFrentes()` e `frentesPeriodo()` em `app.js`; leitura, soma e conferência em `frentes.js` (testes: `node --test ferramentas/frentes.test.js`); estilo `.frentes`/`.fr-*` no `index.html` |
+| Manobra dentro do NS do C.O. (conta, cobertura, cartão "NS com manobra") | `manobra_ns.js` (conta, testes: `node --test ferramentas/manobra_ns.test.js`); ligação em `rowsAtual()` e `cardNsManobra()` em `app.js`; consolidado em `consolidado.js` |
 | Bloco "Atualização das bases" e a etiqueta "base desatualizada" | `cardBases()`, `basesDoPacote()` e `tagConsolida()` em `app.js`; estilo `.bases-card` e `.prov` no `index.html` |
 | **Ordem, colunas ou regra dos dados que vêm do banco** | **não é aqui**: é a consulta `sql/ns_painel_nivel_servico.sql` no repositório do MAPI |
 | **Quais bases aparecem, nomes, regra de atraso** | **não é aqui**: `ns_bases.py` e `sql/ns_painel_bases.sql` no MAPI |
@@ -200,3 +204,14 @@ Dentro do card "Chamadas recebidas por frente" (aba B2C), uma segunda fileira ab
 - Mesma regra no e-mail do MAPI (`ns_email.acionamentos_b2c`).
 
 **v3.16.2 — cada frente no seu ramo:** a fileira vira três ramos, como no PBI: **CO por canal** (Voz, Vivo +, Chat), **TEL por canal** (Voz; Vivo + só se a TEL tiver mídia `VIVO +`) e **B2C por canal · CO + TEL** (Voz = voz do CO + TEL, Vivo + , Chat). Os ramos da TEL e do B2C só aparecem se a TEL fechar com o volume dela; senão fica só o ramo do CO. (A v3.16.1 tinha trocado o ramo do CO pela soma: não faça isso.)
+
+## NS com manobra (desde a v3.17.0; regra do analista de 01/12/2026)
+
+As manobras do Magic (**humano e robô**) entram no NS do **C.O.**, como no PBI: **NS geral** = (voz/chat até 5 min + manobras até 5 min) ÷ (voz/chat atendidas + manobras). É o NS da meta, das cores e da situação. Ao lado, só informativos:
+**NS sem manobra** (o de antes) e **NS da manobra** (manobras até 5 min ÷ manobras). O **volume** (chamadas recebidas) **não muda**; a TEL e o COE não têm manobra; o **B2C (C.O. + TEL)** herda, porque `consolidado.js` soma o C.O. já ajustado.
+- `manobra_ns.js` (puro, Node e navegador): `ler` (valida o campo), `somar` (só com o período inteiro dentro da janela do campo; dia sem registro dentro da janela = zero), `aplicar` (copia as linhas do C.O. com `total`/`ate`/`ns` somados e `man`/`sem`; **não altera as linhas de entrada**).
+  Período que o campo não cobre inteiro (a manobra do último dia ainda não chegou) fica **com o NS de antes e `manSem = true`** (o cartão avisa); nunca se soma meia manobra. Período em aberto só precisa de manobra até o último dia do arquivo.
+- No consolidado, `man` e `sem` só existem se **todos** os dias do período têm manobra; senão `manSem`.
+- Cartão `cardNsManobra()` (C.O. e B2C, abaixo dos 4 cartões): NS geral · sem manobra · manobra, com a variação em p.p. só contra período que também tem manobra. O KPI do NS ganha "· com manobra" e as mensagens de compartilhar também.
+- **A mesma conta existe no MAPI para o e-mail** (`ns_manobra_ns.ajustar_linhas`); os números de `ferramentas/manobra_ns.test.js` e de `tests/test_ns_manobra_ns.py` (MAPI) são idênticos. Mudou a regra aqui? Mude lá junto.
+- Teste em tela: modo `?mapi` (iframe) com o TXT de `dados_teste.py --tel-desde` e o JSON da manobra inventado; `ferramentas/pacote.py --manobra-ns`.

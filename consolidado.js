@@ -6,11 +6,14 @@
  * Dia: só entra a partir do primeiro dia da TEL com chamadas (16/11/2026); as linhas "SEM DADOS" (volume 0) da TEL antes disso não contam, senão o consolidado mostraria só o C.O.
  * Semana e mês: soma dos dias consolidados do período. Se a TEL só cobre parte do período (mês em que a TEL começou), o período
  * sai como INCOMPLETO (dias/diasPeriodo, asterisco), igual a um mês em aberto.
+ * Manobra no NS (v3.17.0, manobra_ns.js): o C.O. chega com a manobra dentro (total/ate já somados, r.man e r.sem); a TEL não tem manobra. O consolidado soma
+ * o C.O. ajustado + a TEL e guarda `man` (manobras do período) e `sem` (o C.O. sem manobra + a TEL, o NS de antes) só quando TODOS os dias do período têm
+ * manobra; se faltar a manobra de algum dia, o período leva manSem = true (NS misto, o app avisa).
  * Qualquer dúvida (corte ou base do NS diferentes entre os dois, só um dos segmentos) = devolve [] e a aba Consolidado não aparece.
  */
 (function (root) {
   'use strict';
-  const VERSAO = '3.16.2';
+  const VERSAO = '3.17.0';
   const SEGMENTO = 'CONSOLIDADO', CO = 'B2C', TEL = 'B2C_TEL';
   const segDe = r => r.segmento || CO;
   const ns4 = (a, b) => b > 0 ? Math.round(a / b * 10000) / 10000 : null;
@@ -41,7 +44,8 @@
       if (c.tipo !== 'DIA' || c.inicio < inicioTel) continue;
       const t = telPor.get(c.ordem);
       if (!t) continue;
-      dias.push({ c, t, inicio: c.inicio, volume: c.volume + t.volume, total: c.total + t.total, ate: c.ate + t.ate });
+      dias.push({ c, t, inicio: c.inicio, volume: c.volume + t.volume, total: c.total + t.total, ate: c.ate + t.ate,
+        man: c.man || null, manSem: !!c.manSem });
     }
     if (!dias.length) return [];
 
@@ -49,10 +53,19 @@
       ordem: c.ordem, tipo: c.tipo, periodo: c.periodo, inicio: c.inicio, fim: c.fim, meta: c.meta, status: null, extras: {},
       segmento: SEGMENTO, corte, base: 'ATENDIDAS', conferidoSoma: true, consolidado: true, desde: inicioTel,
     }, extra);
+    // manobra de um conjunto de dias: tudo ou nada (não mistura dias com e sem manobra)
+    const manDe = ds => {
+      if (ds.length && ds.every(d => d.man)) {
+        const soma = f => ds.reduce((a, d) => a + f(d), 0);
+        return { man: { qtd: soma(d => d.man.qtd), ate5: soma(d => d.man.ate5), hum: soma(d => d.man.hum), rob: soma(d => d.man.rob) },
+          sem: { total: soma(d => d.c.sem.total + d.t.total), ate: soma(d => d.c.sem.ate + d.t.ate) } };
+      }
+      return ds.some(d => d.man || d.manSem) ? { manSem: true } : {};
+    };
     const out = [];
     for (const d of dias) {
-      out.push(base0(d.c, { dias: 1, diasPeriodo: 1, completo: true, volume: d.volume, total: d.total, ate: d.ate, ns: ns4(d.ate, d.total), semDados: d.volume === 0,
-        co: parte(d.c), tel: parte(d.t) }));
+      out.push(base0(d.c, Object.assign({ dias: 1, diasPeriodo: 1, completo: true, volume: d.volume, total: d.total, ate: d.ate, ns: ns4(d.ate, d.total), semDados: d.volume === 0,
+        co: parte(d.c), tel: parte(d.t) }, manDe([d]))));
     }
     for (const c of co) {
       if (c.tipo === 'DIA') continue;
@@ -61,9 +74,9 @@
       const soma = k => ds.reduce((a, d) => a + d[k], 0);
       const completo = ds.length === c.diasPeriodo;
       const rot = String(c.periodo || '').replace(/\s*\*\s*$/, '') + (completo ? '' : '*');
-      out.push(base0(c, { periodo: rot, dias: ds.length, diasPeriodo: c.diasPeriodo, completo, volume: soma('volume'), total: soma('total'), ate: soma('ate'),
+      out.push(base0(c, Object.assign({ periodo: rot, dias: ds.length, diasPeriodo: c.diasPeriodo, completo, volume: soma('volume'), total: soma('total'), ate: soma('ate'),
         ns: ns4(soma('ate'), soma('total')), semDados: soma('volume') === 0,
-        co: somaParte(ds.map(d => d.c)), tel: somaParte(ds.map(d => d.t)) }));
+        co: somaParte(ds.map(d => d.c)), tel: somaParte(ds.map(d => d.t)) }, manDe(ds))));
     }
     return out;
   }

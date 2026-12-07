@@ -80,7 +80,10 @@ test('não mexe nas linhas de entrada', () => {
 test('mesma versão do app, do service worker e dos outros módulos; arquivo no CORE e no index.html', () => {
   const ler = f => fs.readFileSync(__dirname + '/../' + f, 'utf8');
   const app = ler('app.js').match(/APP_VERSION = '([^']+)'/)[1];
-  assert.deepStrictEqual([C.VERSAO, ler('sw.js').match(/VERSION = '([^']+)'/)[1], ler('sistemas.js').match(/VERSAO = '([^']+)'/)[1], ler('frentes.js').match(/VERSAO = '([^']+)'/)[1]], [app, app, app, app]);
+  assert.deepStrictEqual([C.VERSAO, ler('sw.js').match(/VERSION = '([^']+)'/)[1], ler('sistemas.js').match(/VERSAO = '([^']+)'/)[1], ler('frentes.js').match(/VERSAO = '([^']+)'/)[1],
+    ler('canais.js').match(/VERSAO = '([^']+)'/)[1], ler('manobra_ns.js').match(/VERSAO = '([^']+)'/)[1]], [app, app, app, app, app, app]);
+  assert.ok(ler('sw.js').includes("'manobra_ns.js'"));
+  assert.ok(ler('index.html').includes('<script src="manobra_ns.js"></script>'));
   assert.ok(ler('sw.js').includes("'consolidado.js'"));
   assert.ok(ler('index.html').includes('<script src="consolidado.js"></script>'));
 });
