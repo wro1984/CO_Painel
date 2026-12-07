@@ -93,3 +93,7 @@ python -m http.server 8000                                # abra http://localhos
 Em Magic → NS Painel o app aparece numa moldura de celular, sem login, para quem está logado no MAPI.
 O MAPI abre os dados do lado dele e entrega ao app; nada fica gravado no navegador.
 Os problemas sistêmicos também aparecem nessa visão (o MAPI entrega o texto junto com os dados).
+
+## NS com manobra (v3.17.0)
+
+Desde 01/12/2026 o NS do **C.O.** e do **B2C** inclui as manobras (humano e robô), como no Power BI. O cartão **NS com manobra** mostra o NS geral (o da meta), o NS sem manobra (o de antes) e o NS só da manobra. As chamadas recebidas não mudam. Sem os dados da manobra no arquivo publicado, o app mostra o NS de antes.

@@ -13,7 +13,7 @@
  */
 (function (root) {
   'use strict';
-  const VERSAO = '3.16.2';
+  const VERSAO = '3.17.1';
   const ISO = /^\d{4}-\d{2}-\d{2}$/;
   const nat = n => Number.isInteger(n) && n >= 0;
 
@@ -44,7 +44,7 @@
       if (x.tvoz === undefined || x.tvivo === undefined) temTel = false; else { s.tvoz += x.tvoz; s.tvivo += x.tvivo; }
     }
     if (!s.dias) return null;
-    s.completo = s.dias === r.dias;
+    s.completo = s.dias === (r.diasTel != null ? r.diasTel : r.dias);      // consolidado com histórico (v3.17.1): só os dias da TEL contam aqui
     s.confere = s.completo && s.voz + s.vivo + s.chat === r.co.volume;
     // B2C = CO + TEL: só se a TEL também fecha exatamente com o volume dela (r.tel.volume); senão fica só a abertura do CO
     s.confereTel = !!(s.confere && temTel && r.tel && s.tvoz + s.tvivo === r.tel.volume);

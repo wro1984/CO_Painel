@@ -1,13 +1,14 @@
 /* NS Painel — app (v3.2: dados criptografados publicados pelo MAPI, com acesso aprovado) */
 (function () {
   'use strict';
-  const APP_VERSION = '3.16.2';
+  const APP_VERSION = '3.17.1';
   const P = window.NSData;
   const K = window.NSCripto;
   // Problemas sistêmicos (sistemas.js): só com a mesma versão do app (evita misturar arquivos de versões diferentes)
   const SIS = window.NSSistemas && window.NSSistemas.versao === APP_VERSION ? window.NSSistemas : null;
   const FRT = window.NSFrentes && window.NSFrentes.VERSAO === APP_VERSION ? window.NSFrentes : null;   // Manobra: humano × robô
   const CAN = window.NSCanais && window.NSCanais.VERSAO === APP_VERSION ? window.NSCanais : null;   // abertura do CO: voz, Vivo+ e chat
+  const MNS = window.NSManobraNs && window.NSManobraNs.VERSAO === APP_VERSION ? window.NSManobraNs : null;   // manobra dentro do NS do C.O. (regra de 01/12/2026)
   const CONS = window.NSConsolidado && window.NSConsolidado.VERSAO === APP_VERSION ? window.NSConsolidado : null;   // aba Consolidado (C.O. + TEL)
   const $ = s => document.querySelector(s);
   const main = $('#main');
@@ -67,7 +68,7 @@
   if (!MODO_MAPI) try { localStorage.removeItem('ns-modo'); } catch (e) {}   // limpa o modo que versões anteriores guardavam
 
   async function reload() {
-    snaps = (await dbAll()).filter(s => s.id !== SIS_ID).sort((a, b) => (b.dataRef || '').localeCompare(a.dataRef || '') || b.id - a.id);
+    snaps = (await dbAll()).filter(s => s.id !== SIS_ID && s.id !== MNS_ID).sort((a, b) => (b.dataRef || '').localeCompare(a.dataRef || '') || b.id - a.id);
   }
   // O painel mostra SOMENTE o TXT mais recente (snaps[0]), exatamente como ele está:
   // nada de completar com períodos de arquivos anteriores (eles ficam só no Histórico).
@@ -92,11 +93,17 @@
   const nsDe = r => { const den = r.base === 'RECEBIDAS' ? r.volume : r.total; return den > 0 ? r.ate / den : null; };
   let segmento = (() => { try { return localStorage.getItem('ns-segmento') || 'CONSOLIDADO'; } catch (e) { return 'CONSOLIDADO'; } })();
   // linhas do arquivo atual + as do segmento virtual CONSOLIDADO (só na memória, nunca gravadas); refeito quando o arquivo muda
-  let consDe = null, consRows = [];
+  // Manobra dentro do NS (manobra_ns.js): as linhas do C.O. (B2C) chegam com a manobra somada às atendidas e às atendidas no corte; o consolidado soma
+  // o C.O. já ajustado. O TXT e o que está gravado no aparelho NÃO mudam: o ajuste é refeito aqui, na memória, quando o arquivo ou o campo muda.
+  let consDe = null, consInfo = null, consRows = [], baseRows = [];
   function rowsAtual() {
     const atual = snaps[0]; if (!atual) return [];
-    if (consDe !== atual) { consDe = atual; consRows = CONS ? CONS.consolidar(atual.rows) : []; }
-    return consRows.length ? atual.rows.concat(consRows) : atual.rows;
+    if (consDe !== atual || consInfo !== manobraNsInfo) {
+      consDe = atual; consInfo = manobraNsInfo;
+      baseRows = MNS && manobraNsInfo ? MNS.aplicar(atual.rows, manobraNsInfo) : atual.rows;
+      consRows = CONS ? CONS.consolidar(baseRows) : [];
+    }
+    return consRows.length ? baseRows.concat(consRows) : baseRows;
   }
   const temConsolidado = () => { rowsAtual(); return consRows.length > 0; };
   // segmentos do arquivo atual: Consolidado, depois B2C (C.O.), depois os outros
@@ -216,6 +223,7 @@
     await basesDoPacote(b.pacote).catch(() => {});
     await frentesDoPacote(b.pacote).catch(() => {});
     await canaisDoPacote(b.pacote).catch(() => {});
+    await manobraNsDoPacote(b.pacote).catch(() => {});
     const { text } = P.decode(bytes);
     const pr = P.parse(text);
     const lm = b.lm || (b.pacote.gerado_em ? Date.parse(b.pacote.gerado_em) : null);
@@ -240,7 +248,7 @@
     try { await K.apagarCred(); } catch (e) {}
     try { for (const s of snaps) await dbDel(s.id); } catch (e) {}
     await apagarSistemas();
-    basesInfo = null; frentesInfo = null; canaisInfo = null;
+    basesInfo = null; frentesInfo = null; canaisInfo = null; manobraNsInfo = null;
     cred = null; snaps = []; preview = null; pubStatus = null;
     loginMsg = motivo || '';
     render();
@@ -295,6 +303,7 @@
         await basesDoPacote(pacoteLogin.pacote).catch(() => {});
         await frentesDoPacote(pacoteLogin.pacote).catch(() => {});
         await canaisDoPacote(pacoteLogin.pacote).catch(() => {});
+        await manobraNsDoPacote(pacoteLogin.pacote).catch(() => {});
         pacoteLogin = null;
         toast('Acesso liberado neste aparelho ✓');
         go(snaps.length ? 'painel' : 'dados');
@@ -379,6 +388,7 @@
   async function apagarSistemas() {
     sisDados = null; sisHash = null; sisAviso = '';
     try { await dbDel(SIS_ID); } catch (e) {}
+    await apagarManobraNs();
   }
   // ---------- Atualização das bases ----------
   // Campo opcional "bases" do dados.json (cifrado com a mesma chave): até quando cada base que compõe o NS tem dado.
@@ -460,6 +470,35 @@
     frentesInfo = novo;
     if (mudou) redesenharPainel();
   }
+  // ---------- Manobra dentro do NS do C.O. (manobra_ns.js) ----------
+  // Campo opcional "manobra_ns" do dados.json (mesma chave): as manobras (humano + robô) entram no NS do C.O., como no PBI desde 01/12/2026. Sem o
+  // campo (ou com formato desconhecido), o app mostra o NS de antes (sem manobra) e não desenha o cartão do NS com manobra. Erro aqui nunca bloqueia o NS.
+  // Como é o NS (o número principal), o campo fica guardado no aparelho (registro 'manobra_ns') para o NS aberto sem internet ser o MESMO do online;
+  // apagado na saída ou quando o acesso é removido (junto com o resto).
+  const MNS_ID = 'manobra_ns';
+  let manobraNsInfo = null;
+  async function carregarManobraNsSalva() {
+    if (!MNS) return;
+    try { const r = await dbGet(MNS_ID); if (r && r.texto) manobraNsInfo = MNS.ler(r.texto); } catch (e) {}
+  }
+  async function apagarManobraNs() {
+    manobraNsInfo = null;
+    try { await dbDel(MNS_ID); } catch (e) {}
+  }
+  async function manobraNsDoPacote(pacote) {
+    if (!cred || !MNS) return;
+    let bytes;
+    try { bytes = await K.abrirManobraNs(pacote, cred); }
+    catch (e) { return; }                                   // acesso perdido é tratado na abertura dos dados
+    const texto = bytes ? P.decode(bytes).text : null;
+    const novo = texto ? MNS.ler(texto) : null;
+    if (novo) { try { await dbPut({ id: MNS_ID, texto, em: Date.now() }); } catch (e) { /* não gravou: vale só nesta sessão */ } }
+    else { try { await dbDel(MNS_ID); } catch (e) {} }      // o MAPI parou de publicar (ou formato desconhecido): volta ao NS de antes, sem misturar
+    const mudou = JSON.stringify(novo) !== JSON.stringify(manobraNsInfo);
+    manobraNsInfo = novo;
+    if (mudou) redesenharPainel();
+  }
+  function manobraNsDoMapi(texto) { manobraNsInfo = MNS && texto != null && String(texto).trim() !== '' ? MNS.ler(texto) : null; }
   // ---------- Canais do CO: voz, Vivo+ e chat (canais.js) ----------
   // Campo opcional "canais" do dados.json (mesma chave): abre as chamadas recebidas do CO como o PBI. Só informa; some se não bater com o volume do C.O.
   let canaisInfo = null;
@@ -489,9 +528,10 @@
     const cab = [['Total', 'tot'], ['Humano', 'hum'], ['Robô', 'rob']].map(([n, c]) => `<div class="h ${c}">${n}</div>`).join('');
     const linha = (rot, fn, cls = '') => `<div class="r ${cls}">${rot}</div>` + [s.t, s.h, s.r].map(f => `<div class="c ${cls}">${fn(f)}</div>`).join('');
     const ph = FRT.parte(s.h, s.t), pr = FRT.parte(s.r, s.t);
+    const r2 = s.regra === 2;                                                    // regra do BI: manobras finalizadas (humano + robô); volume = atendidas
     const pct = v => v == null ? '—' : p1(v) + '%';
-    const barra = ph == null ? '' : `<div class="fr-bar" role="img" aria-label="Humano ${pct(ph)} e robô ${pct(pr)} das solicitações"><span class="h" style="width:${(ph * 100).toFixed(2)}%"></span><span class="r" style="width:${(pr * 100).toFixed(2)}%"></span></div>
-      <div class="fr-leg"><span><i class="h"></i>Humano ${pct(ph)}</span><span><i class="r"></i>Robô ${pct(pr)}</span><small>das solicitações</small></div>`;
+    const barra = ph == null ? '' : `<div class="fr-bar" role="img" aria-label="Humano ${pct(ph)} e robô ${pct(pr)} ${r2 ? 'das manobras' : 'das solicitações'}"><span class="h" style="width:${(ph * 100).toFixed(2)}%"></span><span class="r" style="width:${(pr * 100).toFixed(2)}%"></span></div>
+      <div class="fr-leg"><span><i class="h"></i>Humano ${pct(ph)}</span><span><i class="r"></i>Robô ${pct(pr)}</span><small>${r2 ? 'das manobras' : 'das solicitações'}</small></div>`;
     const linhas = [...items].reverse().map(r => {
       const x = frentesPeriodo(r);
       const cel = f => x ? `<td>${nsFrente(f, r.meta)}<small class="fr-v">${fmtInt(f.vol)}</small></td>` : '<td class="nd">—</td>';
@@ -500,12 +540,15 @@
     return `<div class="card frentes"><h2>Quem atendeu na Manobra</h2>
       <div class="fr-sub">${esc(P.rotulo(cur))} · humano, robô e os dois juntos</div>
       ${barra}
-      <div class="fr-grid" role="table" aria-label="Total, humano e robô"><div></div>${cab}${linha('NS ' + corte + ' min', f => nsFrente(f, meta), 'ns')}${linha('Solicitações', f => fmtInt(f.vol))}${linha('Atendidas', f => fmtInt(f.at))}${linha('Em ' + corte + ' min', f => fmtInt(f.cor))}</div>
-      <div class="small muted" style="margin-top:8px">NS = atendidas em até ${corte} min ÷ atendidas. <b>Humano</b> é o NS da Manobra (os mesmos números dos cartões acima); <b>Robô</b> é a automação e não entra nesse NS; <b>Total</b> soma os dois.</div>
+      <div class="fr-grid" role="table" aria-label="Total, humano e robô"><div></div>${cab}${linha('NS ' + corte + ' min', f => nsFrente(f, meta), 'ns')}${r2 ? linha('Manobras', f => fmtInt(f.vol)) : linha('Solicitações', f => fmtInt(f.vol)) + linha('Atendidas', f => fmtInt(f.at))}${linha('Em ' + corte + ' min', f => fmtInt(f.cor))}</div>
+      <div class="small muted" style="margin-top:8px">${r2 ? `Regra do BI (manobras finalizadas, por dia de finalização): NS = manobras com espera até ${corte} min ÷ manobras. <b>Total</b> = humano + robô (os mesmos números dos cartões acima).` : `NS = atendidas em até ${corte} min ÷ atendidas. <b>Humano</b> é o NS da Manobra (os mesmos números dos cartões acima); <b>Robô</b> é a automação e não entra nesse NS; <b>Total</b> soma os dois.`}</div>
       <div style="overflow-x:auto;margin-top:8px"><table class="conf tsel fr-tab"><thead><tr><th>${t === 'DIA' ? 'DIA' : t === 'SEMANA' ? 'SEMANA' : 'MÊS'}</th><th>TOTAL</th><th>HUMANO</th><th>ROBÔ</th></tr></thead><tbody>${linhas}</tbody></table></div>
-      <div class="small muted" style="margin-top:6px">Em cada célula: NS e, embaixo, as solicitações.</div></div>`;
+      <div class="small muted" style="margin-top:6px">Em cada célula: NS e, embaixo, ${r2 ? 'as manobras' : 'as solicitações'}.</div></div>`;
   }
 
+  // B2C com histórico (v3.17.1): antes de o dia em que a TEL começou (consolidado.js `desde`), o B2C é só o C.O.; o período inteiro antes dela leva "só C.O." e o que a atravessa, "TEL desde dd/mm"
+  const tagTel = r => r && r.segmento === 'CONSOLIDADO' && r.desde && r.soCo ? ' <span class="prov">só C.O.</span>'
+    : r && r.segmento === 'CONSOLIDADO' && r.desde && r.pre > 0 ? ` <span class="prov">TEL desde ${fmtData(r.desde).slice(0, 5)}</span>` : '';
   const tagConsolida = sel0 => (basesAtencao() && !sel0 ? ' <span class="prov">base desatualizada</span>' : '');
 
   function redesenharPainel() {
@@ -848,8 +891,8 @@
   // cada card traz o NS do período, a variação contra o período anterior e as atendidas. O consolidado soma os dois (no corte ÷ atendidas).
   function cardCoTel(cur, prev) {
     const sg = segAtual(); const atual = snaps[0];
-    if (!atual || !cur || (sg !== 'B2C' && sg !== 'B2C_TEL' && sg !== 'CONSOLIDADO')) return '';
-    const acha = (seg, ordem) => ordem ? atual.rows.find(r => segDe(r) === seg && r.ordem === ordem && !r.semDados && r.total > 0) : null;
+    if (!atual || !cur || (sg !== 'B2C' && sg !== 'B2C_TEL' && sg !== 'CONSOLIDADO') || cur.soCo) return '';
+    const acha = (seg, ordem) => ordem ? rowsAtual().find(r => segDe(r) === seg && r.ordem === ordem && !r.semDados && r.total > 0) : null;   // rowsAtual: o C.O. já com a manobra
     // no consolidado, o C.O. e a TEL são a parte de cada um NOS MESMOS DIAS do consolidado (mês em que a TEL começou no meio: 8 dias, não 23)
     const achaCons = ordem => ordem ? rowsAtual().find(r => r.segmento === 'CONSOLIDADO' && r.ordem === ordem && !r.semDados && r.total > 0) : null;
     const parteDe = (c, k) => c && { ...c[k], meta: c.meta };
@@ -885,11 +928,32 @@
       <div class="dica2">Meta ${p1(metaDe(co))}% · toque num card para abrir o detalhe do CO ou da TEL${sg === 'CONSOLIDADO' ? '' : ', ou no B2C'}</div></div>`;
   }
 
+  // NS com manobra (regra do analista, 01/12/2026), só no C.O. e no B2C (C.O. + TEL): o NS GERAL (o da meta, acima) já leva as manobras (humano + robô) nas
+  // atendidas e no corte; aqui aparecem ao lado o NS SEM manobra (voz e chat, o de antes) e o NS só da manobra, ambos só informativos. Sem o campo
+  // "manobra_ns" o cartão some; período que a manobra não cobre inteiro avisa e fica com o NS de antes. Não muda o VOLUME.
+  function cardNsManobra(cur, prev) {
+    const sg = segAtual();
+    if (!MNS || !cur || (sg !== 'B2C' && sg !== 'CONSOLIDADO')) return '';
+    const rot = esc(P.rotulo(cur, modo !== 'DIA'));
+    if (!cur.man) {
+      return cur.manSem ? `<div class="card cardnsm"><h2>NS com manobra · ${rot}</h2>
+        <div class="small muted">A manobra deste período ainda não chegou completa: o NS acima é o de antes (voz e chat, sem manobra).</div></div>` : '';
+    }
+    const pm = prev && prev.man ? prev : null;           // só compara com período que também tem a manobra (senão seria NS de regras diferentes)
+    const dl = (a, b) => a != null && b != null ? pp(difPP(a, b)) : '<span class="muted">—</span>';       // o "vs período" vai no rodapé (a caixa é estreita)
+    const g = MNS.nsGeral(cur), sm = MNS.nsSem(cur), mn = MNS.nsManobra(cur);
+    const bx = (cls, titulo, v, d, rodape) => `<div class="bx ${cls}"><div class="tt">${titulo}</div><div class="v">${fmtPct(v)}</div><div class="d">${d}</div><div class="m">${rodape}</div></div>`;
+    const m = cur.man, st = situacao(g, cur.meta);
+    return `<div class="card cardnsm"><h2>NS com manobra · ${rot}</h2>
+      <div class="tri">${bx('co', 'NS geral', g, dl(g, pm && MNS.nsGeral(pm)), st ? `<span class="pill ${st}">${stNome(st)}</span>` : '')}${bx('tot', 'Sem manobra', sm, dl(sm, pm && MNS.nsSem(pm)), 'voz e chat')}${bx('man', 'Manobra', mn, dl(mn, pm && MNS.nsManobra(pm)), `<b>${fmtInt(m.qtd)}</b> manobras`)}</div>
+      <div class="small muted" style="margin-top:8px">NS geral = (voz/chat no corte + manobras até ${corteAtual()} min) ÷ (atendidas + manobras): ${fmtInt(m.qtd)} manobras (humano ${fmtInt(m.hum)} · robô ${fmtInt(m.rob)}), ${fmtInt(m.ate5)} até ${corteAtual()} min.${sg === 'CONSOLIDADO' ? ' No B2C, sem manobra = C.O. sem manobra + TEL.' : ''} O NS sem manobra e o da manobra são só informativos; as chamadas recebidas não mudam.${pm ? ` Variação em p.p. contra ${esc(nomePrev(modo, prev))}.` : ' Sem período anterior com manobra para comparar.'}</div></div>`;
+  }
+
   // Cards só da aba B2C (v3.15.0): Acionamentos, chamadas recebidas por frente (CO, TEL, CO + TEL) e Manobra Off (solicitações, humano, robô).
   // Seguem o período escolhido (dia, semana, mês). Acionamentos = recebidas do CO + da TEL + solicitações da Manobra (humano + robô).
   // A Manobra vem do campo opcional "manobra" do dados.json, somada só nos dias que o consolidado cobre; sem ela o Acionamentos mostra "—".
   function cardsB2C(cur, prev) {
-    if (segAtual() !== 'CONSOLIDADO' || !cur || !cur.co || !cur.tel) return '';
+    if (segAtual() !== 'CONSOLIDADO' || !cur || !cur.co || !cur.tel || cur.soCo) return '';       // período só C.O. (antes da TEL): sem CO × TEL, Acionamentos nem canais
     const man = FRT && frentesInfo ? FRT.doPeriodo(frentesInfo, cur) : null;
     const manP = FRT && frentesInfo && prev ? FRT.doPeriodo(frentesInfo, prev) : null;
     const ac = FRT ? FRT.acionamentos(cur, man) : null, acP = FRT && prev ? FRT.acionamentos(prev, manP) : null;
@@ -915,7 +979,7 @@
         <div class="ac-v"><b>${pt(ac.total)}</b>${dl(ac.total, acP && acP.total, true)}${prev ? `<small class="muted">${vs.trim()}${aviso}</small>` : ''}</div>
         <div class="seg3" role="img" aria-label="CO, TEL e Manobra Off"><span style="width:${w(ac.co)}%;background:var(--p700)"></span><span style="width:${w(ac.tel)}%;background:var(--azulB)"></span><span style="width:${w(ac.man)}%;background:var(--rosa)"></span></div>
         <div class="leg3"><span><i style="background:var(--p700)"></i>CO ${pt(ac.co)} · ${pct(ac.co, ac.total)}</span><span><i style="background:var(--azulB)"></i>TEL ${pt(ac.tel)} · ${pct(ac.tel, ac.total)}</span><span><i style="background:var(--rosa)"></i>Manobra ${pt(ac.man)} · ${pct(ac.man, ac.total)}</span></div>
-        <div class="small muted">Acionamentos = chamadas recebidas (CO + TEL) + solicitações de Manobra Off (humano e robô).</div></div>`;
+        <div class="small muted">Acionamentos = chamadas recebidas (CO + TEL) + ${man && man.regra === 2 ? 'manobras finalizadas' : 'solicitações'} de Manobra Off (humano e robô).</div></div>`;
     } else {
       acionamentos = `<div class="card cardac"><h2>Acionamentos · ${rot}</h2>
         <div class="ac-v"><b>—</b></div>
@@ -951,7 +1015,7 @@
       const mp = manP && manP.completo ? manP : null;
       const dm = (a, b, inv) => comp && mp ? dl(a, b, inv) : '<span class="dlt neu">—</span>';
       manobra = `<div class="card frentes cardman"><h2>Manobra Off · ${rot}</h2>
-        <div class="tri">${bx('man', 'Manobras', pt(man.vol), dm(man.vol, mp && mp.vol, true), 'solicitações')}${bx('hum', 'Por humano', pt(man.hum), dm(man.hum, mp && mp.hum, false), `<b>${pct(man.hum, man.vol)}</b> das manobras`)}${bx('rob', 'Por robô', pt(man.rob), dm(man.rob, mp && mp.rob, false), `<b>${pct(man.rob, man.vol)}</b> das manobras`)}</div>
+        <div class="tri">${bx('man', 'Manobras', pt(man.vol), dm(man.vol, mp && mp.vol, true), man.regra === 2 ? 'finalizadas' : 'solicitações')}${bx('hum', 'Por humano', pt(man.hum), dm(man.hum, mp && mp.hum, false), `<b>${pct(man.hum, man.vol)}</b> das manobras`)}${bx('rob', 'Por robô', pt(man.rob), dm(man.rob, mp && mp.rob, false), `<b>${pct(man.rob, man.vol)}</b> das manobras`)}</div>
         ${ph == null ? '' : `<div class="fr-bar" style="margin-top:10px" role="img" aria-label="Humano ${pct(man.hum, man.vol)} e robô ${pct(man.rob, man.vol)}"><span class="h" style="width:${(ph * 100).toFixed(2)}%"></span><span class="r" style="width:${(pr * 100).toFixed(2)}%"></span></div>
         <div class="fr-leg"><span><i class="h"></i>Humano ${pct(man.hum, man.vol)}</span><span><i class="r"></i>Robô ${pct(man.rob, man.vol)}</span>${sem ? `<small>${pt(sem)} sem atendimento</small>` : ''}</div>`}
         <div class="small muted">${man.completo ? '' : `Manobra com dados em ${man.dias} de ${cur.dias} dias deste período. `}O detalhe (NS, tempo, por período) fica na aba Manobra offline.</div></div>`;
@@ -966,7 +1030,9 @@
     const prev = ic > 0 ? serie[ic - 1] : null;
     const dPP = prev && cur.ns != null && prev.ns != null ? difPP(cur.ns, prev.ns) : null;
     const kc = selRow ? 'kpi ksel' : 'kpi';
-    const hum = frentesPeriodo(cur) ? ' · humano' : '';   // aba da Manobra com a divisão: os cartões são só do humano
+    const frNow = frentesPeriodo(cur);
+    const hum = frNow && frNow.regra !== 2 ? ' · humano' : '';   // aba da Manobra com a divisão (regra antiga): os cartões são só do humano
+    const rotVol = frNow ? (frNow.regra === 2 ? 'Manobras' : 'Solicitações') : 'Chamadas recebidas';   // regra do BI (2): manobras finalizadas, humano + robô
     // 4 cards no mesmo padrão: título · valor · comparação com o período anterior
     // 1) NS  2) Chamadas recebidas (total do período, sem média)  3) Distância da meta + situação  4) Período
     const vsPrev = prev ? ` vs ${esc(nomePrev(t, prev))}` : '';
@@ -975,8 +1041,8 @@
     const sNs = dPP == null ? 'sem período anterior' : `${pp(dPP)}${vsPrev}`;
     const dMeta = cur.ns == null ? null : difPP(cur.ns, cur.meta);
     const k = `
-        <div class="${kc} kns"><div class="l">NS ${corteAtual()} min${hum}${tagConsolida(selRow)}</div><div class="v">${fmtPct(cur.ns)}</div><div class="s">${sNs}</div></div>
-        <div class="${kc} kvol"><div class="l">${hum ? 'Solicitações' : 'Chamadas recebidas'}${hum}${tagConsolida(selRow)}</div><div class="v">${fmtInt(cur.volume)}</div><div class="s">${sVol}</div></div>
+        <div class="${kc} kns"><div class="l">NS ${corteAtual()} min${hum}${cur.man ? ' · com manobra' : ''}${tagTel(cur)}${tagConsolida(selRow)}</div><div class="v">${fmtPct(cur.ns)}</div><div class="s">${sNs}</div></div>
+        <div class="${kc} kvol"><div class="l">${rotVol}${hum}${tagConsolida(selRow)}</div><div class="v">${fmtInt(cur.volume)}</div><div class="s">${sVol}</div></div>
         <div class="${kc} kdist"><div class="l">Distância da meta</div><div class="v">${dMeta == null ? '—' : pp(dMeta)}</div><div class="s">${cur.status ? `<span class="pill ${cur.status}">${stNome(cur.status)}</span>` : ''}</div></div>
         <div class="${kc} kper"><div class="l">${t === 'DIA' && filtroDia != null && !selRow ? WD_ULTIMO[filtroDia] : tituloPeriodo(t, !!selRow)}</div><div class="v">${esc(valorPeriodo(cur))}</div><div class="s">${situacaoPeriodo(cur)}</div></div>`;
     const fd = t === 'DIA' ? filtroDia : null;
@@ -995,6 +1061,7 @@
       ${cardCoTel(cur, prev)}
       <div class="kpis">${k}</div>
       ${filtro}
+      ${cardNsManobra(cur, prev)}
       ${cardsB2C(cur, prev)}
       ${cardFrentes(t, items, cur)}
       <div class="card chart"><h2>${t === 'DIA' ? (fd != null ? `Chamadas recebidas e NS · ${WD_PLURAL[fd]}` : 'Chamadas recebidas e NS por dia') : t === 'SEMANA' ? 'Chamadas recebidas e NS por semana' : 'Chamadas recebidas e NS por mês'}</h2>${chartVol(items, t)}
@@ -1240,6 +1307,8 @@
     const [, m2, d2] = r.fim.split('-').map(Number);       // semana: 24-30/ago, 31-06/set
     return `${String(d).padStart(2, '0')}-${String(d2).padStart(2, '0')}/${MES_ABR[m2 - 1]}${ast}`;
   }
+  // " · com manobra" no título da mensagem quando os NS dela já levam a manobra (C.O. e B2C)
+  const sufixoManobra = () => [...periodos().values()].some(r => r.man) ? ' · com manobra' : '';
   // conteúdo da mensagem, independente do formato (WhatsApp / Teams)
   function conteudoMsg() {
     const all = [...periodos().values()].sort((a, b) => a.ordem.localeCompare(b.ordem));
@@ -1259,7 +1328,7 @@
   }
   function textoCompartilhar() {
     const c = conteudoMsg();
-    const L = [`📊 *Chamadas recebidas x NS (${corteAtual()} min) · ${nomeSeg(segAtual())}*`];
+    const L = [`📊 *Chamadas recebidas x NS (${corteAtual()} min) · ${nomeSeg(segAtual())}${sufixoManobra()}*`];
     for (const b of c.blocos) {
       const lw = Math.max(...b.linhas.map(x => x.lab.length)), nw = Math.max(...b.linhas.map(x => x.num.length));
       L.push('', `*${b.titulo}*`, ...b.linhas.map(x => `▫️ ${x.lab.padEnd(lw)} → ${x.num.padStart(nw)} | *${x.ns}*`));
@@ -1276,7 +1345,7 @@
     const thR = 'style="text-align:right;padding:4px 12px 4px 0;border-bottom:1px solid #D5BFE7;color:#642A90"';
     const td = 'style="padding:3px 12px 3px 0"', tdR = 'style="text-align:right;padding:3px 12px 3px 0"';
     let h = '<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px">';
-    h += `<p>📊 <b>Chamadas recebidas x NS (${corteAtual()} min) · ${esc(nomeSeg(segAtual()))}</b></p>`;
+    h += `<p>📊 <b>Chamadas recebidas x NS (${corteAtual()} min) · ${esc(nomeSeg(segAtual()))}${sufixoManobra()}</b></p>`;
     for (const b of c.blocos) {
       h += `<p><b>${esc(b.titulo)}</b></p><table style="border-collapse:collapse"><thead><tr><th ${th}>${esc(b.col)}</th><th ${thR}>Chamadas recebidas</th><th ${thR}>NS ${corteAtual()} min</th></tr></thead><tbody>`;
       for (const x of b.linhas) h += `<tr><td ${td}>${esc(x.lab)}</td><td ${tdR}>${esc(x.num)}</td><td ${tdR}><b style="color:${COR_TEAMS[x.status] || '#1F1530'}">${esc(x.ns)}</b></td></tr>`;
@@ -1289,7 +1358,7 @@
   // versão em texto simples (para quem colar onde não há formatação)
   function textoSimples() {
     const c = conteudoMsg();
-    const L = [`📊 Chamadas recebidas x NS (${corteAtual()} min) · ${nomeSeg(segAtual())}`];
+    const L = [`📊 Chamadas recebidas x NS (${corteAtual()} min) · ${nomeSeg(segAtual())}${sufixoManobra()}`];
     for (const b of c.blocos) {
       const lw = Math.max(...b.linhas.map(x => x.lab.length)), nw = Math.max(...b.linhas.map(x => x.num.length));
       L.push('', b.titulo, ...b.linhas.map(x => `▫️ ${x.lab.padEnd(lw)} → ${x.num.padStart(nw)} | ${x.ns}`));
@@ -1531,11 +1600,11 @@
     window.addEventListener('message', e => {
       if (e.source !== window.parent || !e.data || e.data.tipo !== 'co-painel:dados') return;
       const d = e.data;
-      if (d.erro) { snaps = []; sistemasDoMapi(null); frentesDoMapi(null); canaisDoMapi(null); mapiInfo = { erro: d.erro }; render(); return; }
+      if (d.erro) { snaps = []; sistemasDoMapi(null); frentesDoMapi(null); canaisDoMapi(null); manobraNsDoMapi(null); mapiInfo = { erro: d.erro }; render(); return; }
       const texto = String(d.texto || '');
       const pr = P.parse(texto);
       if (pr.erros.length) {
-        snaps = []; sistemasDoMapi(null); frentesDoMapi(null); canaisDoMapi(null);
+        snaps = []; sistemasDoMapi(null); frentesDoMapi(null); canaisDoMapi(null); manobraNsDoMapi(null);
         mapiInfo = { erro: `Os dados têm ${pr.erros.length} erro(s): ` + pr.erros.slice(0, 3).map(x => x.msg).join(' · ') };
       } else {
         snaps = [montarSnap(pr, P.hash(texto), 'publicado', 'MAPI', d.publicadoEm ? Date.parse(d.publicadoEm) : Date.now())];
@@ -1543,6 +1612,7 @@
         basesDoMapi(d.bases);
         frentesDoMapi(d.manobra);
         canaisDoMapi(d.canais);
+        manobraNsDoMapi(d.manobra_ns);
         mapiInfo = { origem: d.origem || '' };
       }
       sel = null; render();
@@ -1551,7 +1621,7 @@
     window.parent.postMessage({ tipo: 'co-painel:pronto', versao: APP_VERSION }, '*');
   } else (async () => {
     // login único: sem acesso próprio, usa o do HUB (quem já entrou no HUB neste aparelho não digita de novo)
-    try { cred = await K.lerCred(); if (!cred) cred = await K.lerCredHub(); await reload(); await carregarSistemasSalvos(); } catch (e) { main.innerHTML = `<div class="card"><div class="banner bad">Erro ao abrir os dados: ${esc(e.message)}</div></div>`; return; }
+    try { cred = await K.lerCred(); if (!cred) cred = await K.lerCredHub(); await reload(); await carregarSistemasSalvos(); await carregarManobraNsSalva(); } catch (e) { main.innerHTML = `<div class="card"><div class="banner bad">Erro ao abrir os dados: ${esc(e.message)}</div></div>`; return; }
     if (!cred && snaps.length) { for (const s of snaps) await dbDel(s.id).catch(() => {}); snaps = []; }  // dados sem acesso: não ficam
     if (!cred) await apagarSistemas();
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});

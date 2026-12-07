@@ -3,14 +3,17 @@
  * soma os dias de um período e confere com a linha da Manobra do TXT do NS.
  * Só informa: não muda nenhum número do NS. Qualquer dúvida (formato, soma que não bate) = não mostra.
  *
- * Formato (v1): {v:1, inicio:'AAAA-MM-DD', ate:'AAAA-MM-DD', corte_min:5,
+ * Formato (v1): {v:1, regra?:2, inicio:'AAAA-MM-DD', ate:'AAAA-MM-DD', corte_min:5,
  *                dias:[{d:'AAAA-MM-DD', h:[solicitações, atendidas, no_corte], r:[...]}]}
- *   h = humano (AUTOMACAO nula ou 0, a conta do NS da Manobra) · r = robô (automação).
+ *   h = humano · r = robô (automação).
  * Regra (a mesma do NS da Manobra): NS = atendidas em até o corte ÷ atendidas.
+ *   regra ausente (antiga): dia da solicitação, o humano é exatamente a linha da Manobra do NS (AUTOMACAO nula ou 0).
+ *   regra 2 (07/12/2026, a do BI): view do analista, humano + robô, dia da finalização; solicitações = atendidas = manobras finalizadas e no corte = espera
+ *   até 5 min. Aqui o que tem que bater com a linha da Manobra do NS é o TOTAL (humano + robô), não só o humano.
  */
 (function (root) {
   'use strict';
-  const VERSAO = '3.16.2';
+  const VERSAO = '3.17.1';
   const SEGMENTO = 'B2C_MANOBRA';
   const ISO = /^\d{4}-\d{2}-\d{2}$/;
   const trio = a => Array.isArray(a) && a.length === 3 && a.every(n => Number.isInteger(n) && n >= 0) && a[1] <= a[0] && a[2] <= a[1];
@@ -33,7 +36,7 @@
 
   // soma dos dias de `inicio` a `fim` (inclusive): {h, r, t (os dois juntos), dias}
   function somar(dados, inicio, fim) {
-    const s = { h: zero(), r: zero(), t: zero(), dias: 0 };
+    const s = { h: zero(), r: zero(), t: zero(), dias: 0, regra: dados.regra === 2 ? 2 : 1 };
     for (const x of dados.dias) {
       if (x.d < inicio || x.d > fim) continue;
       mais(s.h, x.h); mais(s.r, x.r); mais(s.t, x.h); mais(s.t, x.r); s.dias++;
@@ -46,8 +49,9 @@
   // parte de cada frente nas solicitações (0 a 1; null sem solicitações)
   const parte = (f, t) => t.vol > 0 ? f.vol / t.vol : null;
 
-  // O humano daqui tem que ser exatamente a linha da Manobra do NS (volume, atendidas, no corte): senão os dois contam coisas diferentes
-  const confere = (s, row) => !!row && s.h.vol === row.volume && s.h.at === row.total && s.h.cor === row.ate;
+  // Regra antiga: o humano daqui tem que ser exatamente a linha da Manobra do NS (volume, atendidas, no corte). Regra 2 (a do BI): o TOTAL (humano + robô).
+  // Senão os dois contam coisas diferentes e o bloco não aparece.
+  const confere = (s, row) => { if (!row) return false; const f = s.regra === 2 ? s.t : s.h; return f.vol === row.volume && f.at === row.total && f.cor === row.ate; };
 
   // Manobra nos MESMOS dias de uma linha do consolidado B2C (que só vale a partir do início da TEL: r.desde). Cards da aba B2C:
   // solicitações (humano + robô), atendidas pelo humano e pelo robô. completo = a Manobra cobre todos os dias da linha (senão o
@@ -57,7 +61,7 @@
     const ini = r.desde && r.desde > r.inicio ? r.desde : r.inicio;
     const s = somar(dados, ini, r.fim);
     if (!s.dias) return null;
-    return { vol: s.t.vol, hum: s.h.at, rob: s.r.at, dias: s.dias, completo: s.dias === r.dias };
+    return { vol: s.t.vol, hum: s.h.at, rob: s.r.at, dias: s.dias, completo: s.dias === (r.diasTel != null ? r.diasTel : r.dias), regra: s.regra };
   }
   // Acionamentos = chamadas recebidas do CO + da TEL + solicitações da Manobra (humano + robô); null se a Manobra não cobre o período
   function acionamentos(r, man) {
