@@ -69,6 +69,19 @@ const CTX = (per = 'DIA', wd = -1) => {
   P[2].temMan = true;
   return { P, ini: 0, k: 3, sel: 2, per, wd, M: 0.8, C: 5, pil: x => [[x.val.v, '#642A90']] };
 };
+test('escala do NS: piso de 60%, mais baixo quando o NS (ou a meta) chega perto dele', () => {
+  assert.equal(PN.baixoNs([0.8, 0.9], 0.8), 0.6);                  // normal: 60%
+  assert.equal(PN.baixoNs([0.547, 0.9], 0.9), 0.4);                // 54,7% não pode virar uma barra de altura zero
+  assert.equal(PN.baixoNs([0.62], 0.9), 0.5);                      // a menos de 5 pontos do piso: desce
+  assert.equal(PN.baixoNs([0.30], 0.9), 0.2);
+  assert.equal(PN.baixoNs([null, 0.7], null), 0.6);
+  assert.deepEqual(PN.marcas(0.6), [0.6, 0.7, 0.8, 0.9, 1]);
+  assert.deepEqual(PN.marcas(0.4), [0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]);
+  const c = { P: [dia('2026-12-06', 100, 100, 54), dia('2026-12-07', 100, 100, 93)], ini: 0, k: 2, sel: 0, per: 'DIA', wd: -1, M: 0.9, C: 5, pil: x => [[x.val.v, '#642A90']] };
+  assert.match(PN.chartVol(c), />40%</); assert.match(PN.chartNS(c), />40%</);                  // eixo começa em 40%
+  c.P = [dia('2026-12-06', 100, 100, 85), dia('2026-12-07', 100, 100, 93)];
+  assert.doesNotMatch(PN.chartNS(c), />40%</);                                                  // sem NS baixo, continua 60%
+});
 test('gráficos: SVG com números completos (milhar), linha laranja e hachura só no parcial', () => {
   const c = CTX('SEMANA');
   c.P = [p('2026-11-23', '2026-11-29', 7, 7, 45408, 40169, 33214), p('2026-11-30', '2026-12-06', 1, 7, 9284, 8000, 7137)];
@@ -158,4 +171,20 @@ test('armazenamento do HML separado do de produção (mesma origem do GitHub Pag
   assert.doesNotMatch(app, /'ns-segmento'|DB_NAME = 'ns-painel'[^-]/);
   assert.match(ler('sw.js'), /'ns-painel-hml-v'/);
   assert.match(app, /fetch\('\.\.\/\.\.\/dados\.json'/);                                  // lê o dados.json de produção, só leitura
+});
+
+test('quem compartilhou: só foto em base64 (nunca endereço), nome escapado, iniciais sem símbolos', () => {
+  const FOTO = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==';
+  assert.deepEqual(PN.perfilOk({ nome: ' Maria Souza ', foto: FOTO }), { nome: 'Maria Souza', foto: FOTO });
+  assert.deepEqual(PN.perfilOk({ nome: 'M', foto: 'https://evil/x.png' }), { nome: 'M', foto: null });
+  assert.deepEqual(PN.perfilOk({ foto: 'javascript:alert(1)' }), null);
+  assert.equal(PN.perfilOk(null), null);
+  assert.equal(PN.iniciais('Maria de Souza Lima'), 'ML'); assert.equal(PN.iniciais('  ana '), 'A'); assert.equal(PN.iniciais('<b>'), 'B');
+  const c = CTX();
+  const base = { c, cur: c.P[2], prev: c.P[1], nomePg: 'CO', filtroTxt: '', fimISO: '2026-12-07', kv: [['Recebidas', '1'], ['Atendidas', '1'], ['Em 5 min', '1']], tituloNs: 'NS 5 MIN', legV: '', volRot: 'RECEBIDAS', ultimo: true, parcial: false };
+  const sem = PN.svgImagem(base), com = PN.svgImagem(Object.assign({}, base, { perfil: { nome: 'Maria <Souza>', foto: FOTO } }));
+  assert.doesNotMatch(sem.svg, /Compartilhado por/); assert.equal(com.h, sem.h + 50);
+  assert.match(com.svg, /Compartilhado por/); assert.match(com.svg, /Maria &lt;Souza&gt;/); assert.match(com.svg, /<image href="data:image\/jpeg;base64,/);
+  const soNome = PN.svgImagem(Object.assign({}, base, { perfil: { nome: 'Maria Souza' } }));
+  assert.doesNotMatch(soNome.svg, /<image/); assert.match(soNome.svg, />MS</);
 });

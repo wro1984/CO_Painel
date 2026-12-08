@@ -120,6 +120,15 @@
     }
     return c;
   }
+  // Piso do eixo do NS: 60%, ou mais baixo (de 10 em 10 pontos) quando algum NS da janela, ou a meta, fica a menos de 5 pontos dele (senão a barra some no chão)
+  function baixoNs(vals, meta) {
+    const v = vals.filter(x => x != null && isFinite(x));
+    if (meta != null) v.push(meta);
+    if (!v.length) return .6;
+    return Math.max(0, Math.min(.6, Math.floor((Math.min(...v) - .05) * 10 + 1e-9) / 10));
+  }
+  const loDe = c => baixoNs(c.P.slice(c.ini, c.ini + c.k).map(p => p.ns), c.M);
+  const marcas = lo => { const passo = (1 - lo) > .6 + 1e-9 ? .2 : .1, out = []; for (let v = lo; v < 1 - 1e-9; v += passo) out.push(Math.round(v * 100) / 100); out.push(1); return out; };
   function geo(k) { const cw = PW / 7, larg = cw * k, x0 = (PW - larg) / 2; return { cw, x0, bw: Math.min(30, cw * .52), cx: j => x0 + j * cw + cw / 2 }; }
   function eixoX(c, g, H) {
     let s = '';
@@ -150,12 +159,12 @@
 
   // NS por período: barras na cor da situação, linha tracejada na meta, eixo à direita
   function chartNS(c) {
-    const H = 228, top = 22, nsH = 170, lo = .6, hi = 1, base = top + nsH, g = geo(c.k), M = c.M;
+    const H = 228, top = 22, nsH = 170, lo = loDe(c), hi = 1, base = top + nsH, g = geo(c.k), M = c.M;
     const y = v => base - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * nsH;
     let s = colunas(c, g, H);
-    for (const v of [.6, .7, .9, 1]) s += `<line x1="0" x2="${PW}" y1="${y(v)}" y2="${y(v)}" stroke="#f0ebf5"/>`;
+    for (const v of marcas(lo)) s += `<line x1="0" x2="${PW}" y1="${y(v)}" y2="${y(v)}" stroke="#f0ebf5"/>`;
     s += `<line x1="0" x2="${PW}" y1="${base}" y2="${base}" stroke="#e6e0ee"/>`;
-    const ticks = [...new Set([.6, .7, .8, .9, 1, M])].filter(v => Math.abs(v - M) < 1e-9 || Math.abs(v - M) >= .04);
+    const ticks = [...new Set([...marcas(lo), M])].filter(v => Math.abs(v - M) < 1e-9 || Math.abs(v - M) >= .04);
     s += `<line x1="0" x2="${PW}" y1="${y(M)}" y2="${y(M)}" stroke="#1f1530" stroke-width="1.2" stroke-dasharray="4 4" opacity=".55"/>`;
     for (const v of ticks) { const eM = Math.abs(v - M) < 1e-9; s += `<text x="${W}" y="${y(v) + 3.5}" text-anchor="end" font-size="9.5" fill="${eM ? '#1f1530' : '#9a90a8'}" font-weight="${eM ? 700 : 500}">${pct0(v)}</text>`; }
     for (let j = 0; j < c.k; j++) {
@@ -169,13 +178,13 @@
   }
   // Recebidas (ou manobras) por período, em pilha, + a linha do NS cruzando as barras (eixo % à direita)
   function chartVol(c) {
-    const H = 252, top = 24, aH = 172, base = top + aH, g = geo(c.k), lo = .6, hi = 1;
+    const H = 252, top = 24, aH = 172, base = top + aH, g = geo(c.k), lo = loDe(c), hi = 1;
     const yNs = v => base - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * aH;
     const pil = Array.from({ length: c.k }, (_, j) => c.pil(c.P[c.ini + j]));
     const tots = pil.map(ps => ps.reduce((s, q) => s + q[0], 0)), vMax = Math.max(1, ...tots), vH = aH * .78;
     let s = colunas(c, g, H);
     s += `<line x1="0" x2="${PW}" y1="${base}" y2="${base}" stroke="#e6e0ee"/>`;
-    for (const v of [.6, .7, .8, .9, 1]) s += `<text x="${W}" y="${yNs(v) + 3.5}" text-anchor="end" font-size="9.5" fill="${LINHA_TXT}" opacity=".85" font-weight="500">${Math.round(v * 100)}%</text>`;
+    for (const v of marcas(lo)) s += `<text x="${W}" y="${yNs(v) + 3.5}" text-anchor="end" font-size="9.5" fill="${LINHA_TXT}" opacity=".85" font-weight="500">${Math.round(v * 100)}%</text>`;
     for (let j = 0; j < c.k; j++) {
       const p = c.P[c.ini + j], x = g.cx(j), sel = c.ini + j === c.sel;
       // pilha com cantos arredondados só nas pontas (topo e base): as partes se encontram retas, contínuas
@@ -294,13 +303,31 @@
   }
 
   // ---------------- compartilhar: imagem (SVG → PNG 2x, sempre clara) ----------------
+  // quem compartilhou: foto (base64, escolhida no avatar do HUB) e nome. Só entra foto que é imagem em base64: nunca endereço, nunca outro formato.
+  const FOTO_OK = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+  function perfilOk(p) {
+    if (!p) return null;
+    const nome = String(p.nome || '').trim().slice(0, 60), foto = FOTO_OK.test(p.foto || '') ? p.foto : null;
+    return nome || foto ? { nome, foto } : null;
+  }
+  const letra = w => (String(w).match(/[\p{L}\p{N}]/u) || [''])[0];
+  const iniciais = nome => { const t = String(nome || '').trim().split(/\s+/).filter(w => letra(w)); return t.length ? (letra(t[0]) + (t.length > 1 ? letra(t[t.length - 1]) : '')).toUpperCase() : ''; };
+  function blocoPerfil(pf, y) {
+    const cx = 42, cy = y + 24, r = 16, nome = pf.nome.length > 34 ? pf.nome.slice(0, 33) + '…' : pf.nome;
+    const rosto = pf.foto
+      ? `<clipPath id="av"><circle cx="${cx}" cy="${cy}" r="${r}"/></clipPath><image href="${pf.foto}" x="${cx - r}" y="${cy - r}" width="${r * 2}" height="${r * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#av)"/><circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#d5bfe7" stroke-width="1.5"/>`
+      : `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#642A90"/><text x="${cx}" y="${cy + 4.5}" text-anchor="middle" fill="#fff" font-size="12.5" font-weight="700">${esc(iniciais(pf.nome))}</text>`;
+    return `<line x1="26" x2="364" y1="${y}" y2="${y}" stroke="#e6e0ee"/>${rosto}
+  <text x="${cx + r + 10}" y="${cy - 3}" fill="#9a90a8" font-size="10">Compartilhado por</text>
+  <text x="${cx + r + 10}" y="${cy + 12}" fill="#1f1530" font-size="13" font-weight="700">${esc(nome)}</text>`;
+  }
   // x = { c (contexto dos gráficos), cur, prev, nomePg, filtroTxt, fimISO, kv:[[rótulo, valor]], tituloNs (ex.: 'NS 5 MIN · COM MANOBRA · SÓ CO'),
   //       legV (ex.: 'CO + TEL'), volRot ('RECEBIDAS'|'MANOBRAS'), ultimo (bool), parcial }
   function svgImagem(x) {
     const c = x.c, cur = x.cur, prev = x.prev, C = c.C, M = cur.meta != null ? cur.meta : c.M;
     const solto = sv => sv.replace(/<rect class="col"[^>]*>.*?<\/rect>/g, '');
     const gv = solto(chartVol(c)), gn = solto(chartNS(c)), st = sta(cur.ns, M);
-    const Wd = 390, y1 = 214, y2 = y1 + 22 + 252 + 16, H = y2 + 22 + 228 + 62;
+    const Wd = 390, y1 = 214, y2 = y1 + 22 + 252 + 16, pf = perfilOk(x.perfil), yP = y2 + 22 + 228 + 10, H = y2 + 22 + 228 + 62 + (pf ? 50 : 0);
     const encaixa = (sv, y) => sv.replace(/<svg class="chart" viewBox="0 0 (\d+) (\d+)"[^>]*>/, (m0, w, h) => `<svg x="26" y="${y}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`);
     const unidade = porUnid(c.per, c.wd).toUpperCase();
     const vs = prev ? `${nsP(cur.ns) >= nsP(prev.ns) ? '▲' : '▼'} ${pp(cur.ns, prev.ns)} vs ${vsRotulo(prev, c.per)}` : '';
@@ -322,6 +349,7 @@
   <line x1="26" x2="${Wd - 26}" y1="${y2 - 4}" y2="${y2 - 4}" stroke="#e6e0ee"/>
   <text x="26" y="${y2 + 12}" fill="#9a90a8" font-size="10.5" font-weight="700" letter-spacing=".4">NS ${C} MIN ${esc(unidade)} · META ${pct0(M)}</text>
   ${encaixa(gn, y2 + 22)}
+  ${pf ? blocoPerfil(pf, yP) : ''}
   <text x="${Wd / 2}" y="${H - 30}" text-anchor="middle" fill="#9a90a8" font-size="10.5">${x.parcial ? '* período parcial (hachurado) · ' : ''}${esc(APP_URL.replace('https://', ''))}</text>
   </svg>` };
   }
@@ -331,7 +359,7 @@
     dd, mm, aa, wdDe, fmt, pct, pct0, n1, nsP, difPP, pp, ppTxt, sta, staTxt, esc, diaCurto, ddmm, ddmmaa,
     rotulo, rotuloCurto, subRotulo, vsRotulo, unid, porUnid, janela, indiceDaData,
     varVol, varQtd, varVolC, varPP, vMiniVol, vMiniPP, curva, chartNS, chartVol,
-    rotuloMsg, conteudoMsg, textoWhats, htmlTeams, simples, resumoMsg, textoResumo, htmlResumo, svgImagem,
+    baixoNs, loDe, marcas, perfilOk, iniciais, rotuloMsg, conteudoMsg, textoWhats, htmlTeams, simples, resumoMsg, textoResumo, htmlResumo, svgImagem,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.NSPainel = api;
 })(typeof self !== 'undefined' ? self : this);
