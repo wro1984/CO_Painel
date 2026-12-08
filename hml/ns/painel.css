@@ -1,4 +1,4 @@
-/* Nível de Serviço v3.18.0 · tela Painel (repaginação). Tudo sob body.pnv: não toca o login, Dados nem Histórico. Só modo claro. */
+/* Nível de Serviço v3.18.0 · tela Painel (repaginação). Tudo sob body.pnv: não toca o login, Dados nem Histórico. Claro e escuro (html[data-tema], escolhido no HUB). */
 body.pnv{--roxo:#642A90; --verdeB:#99CC33; --laranja:#FF9901; --rosa:#EC357D;
   --p50:#f6f1fa; --p100:#ebe0f4; --p200:#d5bfe7; --p300:#b48fd3; --p500:#8549b5; --p700:#642A90; --p800:#52227a; --p900:#3a1658;
   --bg:#f5f3f8; --card:#fff; --ink:#1f1530; --ink2:#5b5068; --ink3:#9a90a8; --line:#e6e0ee;
@@ -268,7 +268,6 @@ body.pnv .shs dl.det dt:first-of-type,body.pnv .shs dl.det dd:first-of-type{bord
 body.pnv .shs dl.det dd .pill{white-space:normal}
 body.pnv .shs dl.det .grp{grid-column:1 / -1;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--p700);padding:12px 0 2px}
 body.pnv .mxcard .mxhead h2{font-size:13px;color:var(--p700);letter-spacing:.4px;text-transform:uppercase}
-
 /* ---- acertos da repaginação (v3.18.0), só no Painel novo ---- */
 body.pnv .fab[hidden],body.pnv .ib[hidden],body.pnv .bnav[hidden]{display:none}
 body.pnv .menu button:disabled{opacity:.35;cursor:default}
@@ -279,3 +278,50 @@ body.pnv .card.empty{text-align:center}
 body.pnv .nav .d{min-width:0;flex:1 1 auto}
 body.pnv .seg.frsel button{min-width:0}
 body.pnv h1 small{margin-left:2px}
+
+/* ---- tema escuro (escolhido no HUB): só muda cores; os gráficos têm cores em atributos SVG, por isso os seletores [fill=...] ---- */
+html[data-tema=escuro] body.pnv{
+  --bg:#140c1d; --card:#1f1530; --ink:#efe9f6; --ink2:#bdb1cc; --ink3:#8a7f9c; --line:#352849; --sh:none;
+  --ok:#b6e05a; --okbg:#253312; --warn:#ffb347; --warnbg:#3a2608; --bad:#ff6fa5; --badbg:#3f1226; --calc:#5fa8ff; --calcbg:#0d2747;
+  --p50:#2a1c3d; --p100:#3a2356; --p200:#4a3466; --p700:#8549b5; --ptx:#d3b5f0;
+  --selbg:rgba(255,153,1,.13); --selln:rgba(255,153,1,.45); --selink:#FFB547;
+  --grid:#251b33; --gridOn:#352650; --fInterm:#3d8fe6; --tot:#a77bd4; --sdA:#1a1226; --sdB:#2b2039; --vermelho:#ff6fa5;
+}
+html[data-tema=escuro] body.pnv header.pnh{background:linear-gradient(135deg,#2b1048,#3f1d63 60%,#522a7d)}
+html[data-tema=escuro] body.pnv .ch h2,html[data-tema=escuro] body.pnv .nav .a,html[data-tema=escuro] body.pnv .chip:not(.on),
+html[data-tema=escuro] body.pnv .seg button:not(.on),html[data-tema=escuro] body.pnv .menu button.on,html[data-tema=escuro] body.pnv .foot b,
+html[data-tema=escuro] body.pnv .bnav button.on,html[data-tema=escuro] body.pnv .tag,html[data-tema=escuro] body.pnv .mx .hd.and,
+html[data-tema=escuro] body.pnv .mxcard .mxhead h2,html[data-tema=escuro] body.pnv .mxcard .mxhead .seta,html[data-tema=escuro] body.pnv .mx .tot.tt,
+html[data-tema=escuro] body.pnv .mx .sys.totl,html[data-tema=escuro] body.pnv .shs dl.det .grp,html[data-tema=escuro] body.pnv .btn.sec{color:var(--ptx)}
+html[data-tema=escuro] body.pnv .seg button.on,html[data-tema=escuro] body.pnv .chip.on,html[data-tema=escuro] body.pnv .btn,html[data-tema=escuro] body.pnv .fab{background:#8549b5;color:#fff}
+html[data-tema=escuro] body.pnv .btn.sec{background:var(--p50);color:var(--ptx)}
+html[data-tema=escuro] body.pnv .fab{box-shadow:0 6px 18px rgba(0,0,0,.5)}
+html[data-tema=escuro] body.pnv .menu{box-shadow:0 12px 32px rgba(0,0,0,.5)}
+html[data-tema=escuro] body.pnv tbody tr[data-i]:hover td{background:#2a1c3d}
+html[data-tema=escuro] body.pnv .toast{background:#efe9f6;color:#1f1530}
+html[data-tema=escuro] body.pnv .bstrip .cnt{background:rgba(0,0,0,.35)}
+html[data-tema=escuro] body.pnv .mx .cel .bar.tot{background:#a77bd4}
+html[data-tema=escuro] body.pnv .shs .sh-corpo{scrollbar-color:rgba(211,181,240,.35) transparent}
+html[data-tema=escuro] body.pnv .shs .sh-corpo::-webkit-scrollbar-thumb{background:rgba(211,181,240,.35)}
+html[data-tema=escuro] body.pnv [style*="background:#642A90"]{background:#7d44ad!important}
+/* gráficos */
+html[data-tema=escuro] body.pnv svg.chart text[fill="#1f1530"]{fill:#efe9f6}
+html[data-tema=escuro] body.pnv svg.chart text[fill="#9a90a8"]{fill:#9c91ad}
+html[data-tema=escuro] body.pnv svg.chart text[fill="#c41a60"]{fill:#ff6fa5}
+html[data-tema=escuro] body.pnv svg.chart text[stroke="#fff"]{stroke:#1f1530}
+html[data-tema=escuro] body.pnv svg.chart path[stroke="#fff"]{stroke:#1f1530}
+html[data-tema=escuro] body.pnv svg.chart circle[fill="#fff"]{fill:#1f1530}
+html[data-tema=escuro] body.pnv svg.chart rect[fill="#f6f1fa"]{fill:rgba(133,73,181,.22);stroke:#5b3d85}
+html[data-tema=escuro] body.pnv svg.chart [stroke="#e6e0ee"],html[data-tema=escuro] body.pnv svg.chart [stroke="#f0ebf5"]{stroke:#352849}
+html[data-tema=escuro] body.pnv svg.chart line[stroke="#1f1530"]{stroke:#efe9f6}
+html[data-tema=escuro] body.pnv svg.chart g.bar rect[fill="#642A90"],html[data-tema=escuro] body.pnv svg.chart clipPath+g rect[fill="#642A90"]{fill:#7d44ad}
+html[data-tema=escuro] body.pnv svg.chart rect[fill="#642A90"]{fill:#7d44ad}
+html[data-tema=escuro] body.pnv svg.chart pattern rect{fill:#1f1530}
+html[data-tema=escuro] body.pnv svg.chart rect.etq[fill="#eef7dc"]{fill:#253312}
+html[data-tema=escuro] body.pnv svg.chart rect.etq[fill="#fff1dc"]{fill:#3a2608}
+html[data-tema=escuro] body.pnv svg.chart rect.etq[fill="#fde6ef"]{fill:#3f1226}
+html[data-tema=escuro] body.pnv svg.chart text[fill="#3f6b00"]{fill:#b6e05a}
+html[data-tema=escuro] body.pnv svg.chart text[fill="#a34a00"]{fill:#ffb347}
+html[data-tema=escuro] body.pnv svg.chart text[fill="#a3003f"]{fill:#ff8fb8}
+html[data-tema=escuro] body.pnv svg.chart text[fill="#c46f00"]{fill:#FFB038}
+html[data-tema=escuro] body.pnv svg.chart text[fill="#642A90"]{fill:#d3b5f0}

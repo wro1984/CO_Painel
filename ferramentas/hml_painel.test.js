@@ -129,10 +129,14 @@ test('imagem do compartilhar: SVG com o período selecionado e os dois gráficos
   assert.match(im.svg, /Nível de Serviço · B2C \(CO \+ TEL\)/); assert.match(im.svg, /Dia · só segundas · dados até 07\/12\/26/);
   assert.match(im.svg, /\* período parcial \(hachurado\)/); assert.doesNotMatch(im.svg, /class="col"/);
 });
-test('só modo claro: nada de prefers-color-scheme no CSS da tela nova nem no HTML', () => {
+test('tema claro/escuro escolhido no HUB: sem @media solto, só html[data-tema], mesma chave co-tema do HUB', () => {
   const dir = path.join(__dirname, '..', 'hml', 'ns');
-  for (const f of ['painel.css', 'index.html']) assert.doesNotMatch(fs.readFileSync(path.join(dir, f), 'utf8'), /prefers-color-scheme/, f);
-  assert.match(fs.readFileSync(path.join(dir, 'index.html'), 'utf8'), /<meta name="color-scheme" content="light">/);
+  const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8'), css = fs.readFileSync(path.join(dir, 'painel.css'), 'utf8');
+  assert.doesNotMatch(css, /@media \(prefers-color-scheme/); assert.doesNotMatch(html, /@media \(prefers-color-scheme/);
+  assert.match(html, /localStorage\.getItem\('co-tema'\)/);                              // a mesma chave do HUB (wro1984.github.io, tema.js)
+  assert.match(html, /<meta name="color-scheme" content="light dark">/);
+  assert.match(css, /html\[data-tema=escuro\] body\.pnv\{/);
+  assert.ok(html.indexOf("localStorage.getItem('co-tema')") < html.indexOf('<style>'), 'o tema é resolvido antes do CSS (sem piscar)');
 });
 test('versão 3.18.0 nos 7 lugares do HML', () => {
   const dir = path.join(__dirname, '..', 'hml', 'ns');

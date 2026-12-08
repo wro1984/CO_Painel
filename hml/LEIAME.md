@@ -12,6 +12,7 @@ Cópia do app em `hml/ns/` para validar a **repaginação da tela Painel** com d
 | IndexedDB | `ns-painel-hml` e `co-painel-acesso-hml` | `ns-painel` e `co-painel-acesso` |
 | localStorage | `ns-segmento-hml`, `ns-dica-arrastar-hml` | `ns-segmento`, `ns-dica-arrastar` |
 | Service worker e cache | escopo `hml/ns/`, cache `ns-painel-hml-v3.18.0` | escopo raiz, cache `ns-painel-v*` |
+| Tema (claro/escuro) | o do HUB: `localStorage` `co-tema` (`auto`/`claro`/`escuro`), lido, nunca gravado pelo app | idem |
 | Ícone e manifest | próprios (`hml/ns/icons`, nome "Nível de Serviço · HML") | os da raiz |
 
 Os dois apps ficam na mesma origem (`wro1984.github.io`): por isso os nomes acima **precisam** ser diferentes, senão o HML
