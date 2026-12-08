@@ -1,0 +1,31 @@
+{
+  "name": "Nível de Serviço · HML",
+  "short_name": "NS HML",
+  "description": "Homologação (HML) do Nível de Serviço. Lê os dados do app em produção.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#642A90",
+  "theme_color": "#642A90",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "../../icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "../../icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "../../icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "id": "/CO_Painel/hml/ns/"
+}
