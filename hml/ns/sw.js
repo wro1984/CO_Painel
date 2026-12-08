@@ -1,7 +1,7 @@
 /* NS Painel HML — service worker (escopo só de hml/ns/; cache próprio) */
-const VERSION = '3.17.1';
+const VERSION = '3.18.0';
 const CACHE = 'ns-painel-hml-v' + VERSION;
-const CORE = ['./', 'index.html', 'app.js', 'parser.js', 'cripto.js', 'sistemas.js', 'frentes.js', 'canais.js', 'manobra_ns.js', 'consolidado.js', 'manifest.webmanifest', '../../icons/icon-192.png', '../../icons/icon-512.png'];
+const CORE = ['./', 'index.html', 'app.js', 'parser.js', 'cripto.js', 'sistemas.js', 'painel.js', 'painel.css', 'frentes.js', 'canais.js', 'manobra_ns.js', 'consolidado.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));

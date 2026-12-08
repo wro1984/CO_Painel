@@ -72,6 +72,13 @@ IPTBM (Oracle) ──► MAPI (servidor interno) ──► dados.json CRIPTOGRAF
 6. **Não carregar nada de fora**: sem CDNs, fontes externas, analytics ou chamadas a outros sites.
    O app funciona offline e os dados não podem sair do aparelho.
 
+## HML (homologação) em `hml/ns/`
+
+A repaginação da tela Painel (v3.18.0) está em **`hml/ns/`**, uma cópia isolada que lê o `dados.json` de produção, com IndexedDB,
+localStorage, service worker e cache próprios (nomes `-hml`). **Nada em `hml/` toca o app em produção.** Leia `hml/LEIAME.md`:
+como entra no HUB (perfil de teste com o app `ns-painel` **e** o card HML) e o passo a passo para virar produção. Regras 1 a 3
+acima valem também aqui (nunca editar o `dados.json`, nunca commitar dados abertos, nunca commitar segredos).
+
 ## Onde mexer para cada tipo de ajuste
 
 | Quero mudar… | Onde |

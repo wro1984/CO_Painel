@@ -1,7 +1,7 @@
 /* NS Painel — app (v3.2: dados criptografados publicados pelo MAPI, com acesso aprovado) */
 (function () {
   'use strict';
-  const APP_VERSION = '3.17.1';
+  const APP_VERSION = '3.18.0';
   const P = window.NSData;
   const K = window.NSCripto;
   // Problemas sistêmicos (sistemas.js): só com a mesma versão do app (evita misturar arquivos de versões diferentes)
@@ -64,8 +64,6 @@
   // da janela que contém o app.
   const MODO_MAPI = window.parent !== window && new URLSearchParams(location.search).has('mapi');
   let mapiInfo = null;     // {origem, erro} do último envio do MAPI
-  let modo = 'DIA';   // o app sempre abre no modo Dia (a troca para Semana/Mês vale só enquanto ele está aberto)
-  if (!MODO_MAPI) try { localStorage.removeItem('ns-modo-hml'); } catch (e) {}   // limpa o modo que versões anteriores guardavam
 
   async function reload() {
     snaps = (await dbAll()).filter(s => s.id !== SIS_ID && s.id !== MNS_ID).sort((a, b) => (b.dataRef || '').localeCompare(a.dataRef || '') || b.id - a.id);
@@ -148,30 +146,31 @@
   const STATUS = { VERDE: 'Meta atingida', AMARELO: 'Em atenção', VERMELHO: 'Crítico' };
   const stNome = s => STATUS[s] || s || '';
   function toast(msg, ms = 2600) {
-    const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t);
+    const t = document.createElement('div'); t.className = 'toast on'; t.textContent = msg; document.body.appendChild(t);
     setTimeout(() => t.remove(), ms);
   }
 
   // ---------------- Navegação ----------------
-  $('#nav').addEventListener('click', e => {
+  const aoNavegar = e => {
     const b = e.target.closest('button'); if (!b) return;
     if (preview && b.dataset.v !== 'dados') {
       if (!window.confirm('Há uma importação não salva. Sair e descartar?')) return;
       preview = null;
     }
     go(b.dataset.v);
-  });
+  };
+  $('#nav').addEventListener('click', aoNavegar); $('#nav2').addEventListener('click', aoNavegar);
   function go(v) {
-    if (v !== 'painel' || view !== 'painel') sel = null; // seleção vale só enquanto se está no painel
     view = v;
-    document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+    document.querySelectorAll('#nav button, #nav2 button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
     render(); window.scrollTo(0, 0);
   }
   function render() {
+    const painel = () => { $('#bShare').hidden = MODO_MAPI; renderPainel(false); };
     if (MODO_MAPI) {
-      $('#nav').hidden = true; $('#bShare').hidden = true;
+      $('#nav').hidden = true; $('#nav2').hidden = true;
       if (!snaps.length) {
-        $('#bSeg').hidden = true; fecharMenuSeg();
+        $('#bShare').hidden = true; document.body.classList.remove('pnv');
         main.classList.remove('modo-painel');
         main.innerHTML = mapiInfo && mapiInfo.erro
           ? `<div class="card"><div class="banner bad">${esc(mapiInfo.erro)}</div></div>`
@@ -179,19 +178,15 @@
         return;
       }
       view = 'painel'; main.classList.add('modo-painel');
-      $('#bSeg').hidden = false; $('#segNome').textContent = nomeSeg(segAtual()); fecharMenuSeg();
-      renderPainel(); return;
+      painel(); return;
     }
-    $('#nav').hidden = !cred;
-    if (!cred) { $('#bShare').hidden = true; $('#bSeg').hidden = true; fecharMenuSeg(); main.classList.remove('modo-painel'); renderLogin(); return; }
+    $('#nav').hidden = !cred || view === 'painel'; $('#nav2').hidden = !cred || view !== 'painel';
+    if (!cred) { $('#bShare').hidden = true; document.body.classList.remove('pnv'); main.classList.remove('modo-painel'); renderLogin(); return; }
     main.classList.toggle('modo-painel', view === 'painel');
     $('#bShare').hidden = !(view === 'painel' && snaps.length);
-    $('#bSeg').hidden = !(view === 'painel' && snaps.length);
-    $('#segNome').textContent = nomeSeg(segAtual());
-    fecharMenuSeg();
-    if (view === 'painel') renderPainel();
-    else if (view === 'dados') preview ? renderPreview() : renderDados();
-    else renderHist();
+    if (view === 'painel' && snaps.length) painel();
+    else if (view === 'painel') { document.body.classList.remove('pnv'); main.innerHTML = '<div class="card empty"><div style="font-size:40px">📊</div><p>Nenhum dado ainda.</p><button class="btn" id="bGo">Importar o TXT</button></div>'; $('#bGo').onclick = () => go('dados'); }
+    else { document.body.classList.remove('pnv'); if (view === 'dados') preview ? renderPreview() : renderDados(); else renderHist(); }
   }
 
   // ---------------- dados.json publicado pelo MAPI (GitHub Pages) ----------------
@@ -412,8 +407,6 @@
     if (mudou) redesenharPainel();
   }
   function basesDoMapi(texto) { basesInfo = texto == null || String(texto).trim() === '' ? null : lerBases(texto); }
-  const basesSeg = () => (basesInfo && basesInfo.segmentos && basesInfo.segmentos[segAtual() === 'CONSOLIDADO' ? 'B2C' : segAtual()]) || null;   // o consolidado usa as bases do B2C
-  const basesAtencao = () => { const b = basesSeg(); return !!b && b.estado === 'atencao'; };
   const quandoBase = iso => `${iso.slice(8, 10)}/${iso.slice(5, 7)} ${iso.slice(11, 16)}`;
   function haQuanto(iso, ate) {
     const m = Math.round((Date.parse(ate) - Date.parse(iso)) / 60000);
@@ -422,38 +415,6 @@
     const h = Math.floor(m / 60), r = m % 60;
     if (h >= 24) { const d = Math.floor(h / 24), hh = h % 24; return `há ${d} d${hh ? ' ' + hh + ' h' : ''}`; }
     return `há ${h} h${r ? ' ' + String(r).padStart(2, '0') + ' min' : ''}`;
-  }
-  // Faixa recolhida: verde = bases atualizadas; amarela = alguma base há mais de 1 dia sem atualizar. Ao tocar, abre a hora do
-  // último registro de cada base. O NS fecha o dia anterior (não é online): poucas horas de diferença entre as bases é normal.
-  let basesAberto = false;
-  function cardBases() {
-    const b = basesSeg();
-    if (!b || !Array.isArray(b.bases) || !b.bases.length) return '';
-    const ate = basesInfo.coletado_em || '';
-    const atenc = b.estado === 'atencao';
-    const titulo = b.titulo || (atenc ? 'Base desatualizada' : b.bases.length > 1 ? 'Bases atualizadas' : 'Base atualizada');
-    const linhas = b.bases.map(x => {
-      const quando = !x.ultimo ? 'sem registro' : x.precisao === 'dia' ? `dados até ${x.ultimo.slice(8, 10)}/${x.ultimo.slice(5, 7)}` : quandoBase(x.ultimo);
-      const rel = x.ultimo && x.precisao !== 'dia' && ate ? haQuanto(x.ultimo, ate) : '';
-      return `<div class="base${x.atrasada ? ' atr' : ''}"><i class="pt${x.atrasada ? ' w' : ''}" aria-hidden="true"></i><span class="n">${esc(x.nome)}</span><span class="h">${esc(quando)}${rel ? `<small>${esc(rel)}</small>` : ''}</span></div>`;
-    }).join('');
-    const nota = ate ? `Hora do último registro de cada base, na coleta de ${esc(quandoBase(ate))}. O NS é do dia anterior: poucas horas de diferença entre as bases é normal.` : '';
-    return `<div class="bases-card ${atenc ? 'warn' : 'okf'}" role="group" aria-label="Atualização das bases">
-      <button type="button" class="bases-cab" id="bBases" aria-expanded="${basesAberto}" aria-controls="basesDet">
-        <span class="ic" aria-hidden="true">${atenc ? '⚠' : '✔'}</span>
-        <span class="tx"><b>${esc(titulo)}</b><span>${esc(b.mensagem || '')}</span></span>
-        <span class="chev" aria-hidden="true">⌄</span>
-      </button>
-      <div class="bases-det" id="basesDet"${basesAberto ? '' : ' hidden'}><div class="bases">${linhas}</div><div class="nota">${nota}</div></div></div>`;
-  }
-  function ligarBases() {
-    const bt = $('#bBases');
-    if (!bt) return;
-    bt.onclick = () => {
-      basesAberto = !basesAberto;
-      bt.setAttribute('aria-expanded', String(basesAberto));
-      $('#basesDet').hidden = !basesAberto;
-    };
   }
   // ---------- Manobra: humano × robô ----------
   // Campo opcional "manobra" do dados.json (cifrado com a mesma chave): por dia, o que o humano e o robô fizeram na Manobra (frentes.js).
@@ -514,50 +475,11 @@
   }
   function canaisDoMapi(texto) { canaisInfo = CAN && texto != null && String(texto).trim() !== '' ? CAN.ler(texto) : null; }
   function frentesDoMapi(texto) { frentesInfo = FRT && texto != null && String(texto).trim() !== '' ? FRT.ler(texto) : null; }
-  // soma do período r (humano, robô, total), só na aba da Manobra e se conferir com a linha do NS; senão null
-  function frentesPeriodo(r) {
-    if (!FRT || !frentesInfo || !r || segAtual() !== FRT.SEGMENTO) return null;
-    const s = FRT.somar(frentesInfo, r.inicio, r.fim);
-    return FRT.confere(s, r) ? s : null;
-  }
-  const nsFrente = (f, meta) => { const n = FRT.ns(f); return n == null ? '—' : `<span class="pill ${situacao(n, meta)}">${fmtPct(n)}</span>`; };
-  function cardFrentes(t, items, cur) {
-    const s = frentesPeriodo(cur); if (!s) return '';
-    const corte = corteAtual(), meta = cur.meta;
-    // grade: uma coluna por frente (Total · Humano · Robô) e uma linha por medida; o rótulo fica na primeira coluna (cabe em 390 px)
-    const cab = [['Total', 'tot'], ['Humano', 'hum'], ['Robô', 'rob']].map(([n, c]) => `<div class="h ${c}">${n}</div>`).join('');
-    const linha = (rot, fn, cls = '') => `<div class="r ${cls}">${rot}</div>` + [s.t, s.h, s.r].map(f => `<div class="c ${cls}">${fn(f)}</div>`).join('');
-    const ph = FRT.parte(s.h, s.t), pr = FRT.parte(s.r, s.t);
-    const r2 = s.regra === 2;                                                    // regra do BI: manobras finalizadas (humano + robô); volume = atendidas
-    const pct = v => v == null ? '—' : p1(v) + '%';
-    const barra = ph == null ? '' : `<div class="fr-bar" role="img" aria-label="Humano ${pct(ph)} e robô ${pct(pr)} ${r2 ? 'das manobras' : 'das solicitações'}"><span class="h" style="width:${(ph * 100).toFixed(2)}%"></span><span class="r" style="width:${(pr * 100).toFixed(2)}%"></span></div>
-      <div class="fr-leg"><span><i class="h"></i>Humano ${pct(ph)}</span><span><i class="r"></i>Robô ${pct(pr)}</span><small>${r2 ? 'das manobras' : 'das solicitações'}</small></div>`;
-    const linhas = [...items].reverse().map(r => {
-      const x = frentesPeriodo(r);
-      const cel = f => x ? `<td>${nsFrente(f, r.meta)}<small class="fr-v">${fmtInt(f.vol)}</small></td>` : '<td class="nd">—</td>';
-      return `<tr data-ordem="${r.ordem}" class="${r.ordem === sel ? 'sel' : ''}" aria-selected="${r.ordem === sel}"><td>${esc(P.rotulo(r, t !== 'DIA'))}</td>${cel(x && x.t)}${cel(x && x.h)}${cel(x && x.r)}</tr>`;
-    }).join('');
-    return `<div class="card frentes"><h2>Quem atendeu na Manobra</h2>
-      <div class="fr-sub">${esc(P.rotulo(cur))} · humano, robô e os dois juntos</div>
-      ${barra}
-      <div class="fr-grid" role="table" aria-label="Total, humano e robô"><div></div>${cab}${linha('NS ' + corte + ' min', f => nsFrente(f, meta), 'ns')}${r2 ? linha('Manobras', f => fmtInt(f.vol)) : linha('Solicitações', f => fmtInt(f.vol)) + linha('Atendidas', f => fmtInt(f.at))}${linha('Em ' + corte + ' min', f => fmtInt(f.cor))}</div>
-      <div class="small muted" style="margin-top:8px">${r2 ? `Regra do BI (manobras finalizadas, por dia de finalização): NS = manobras com espera até ${corte} min ÷ manobras. <b>Total</b> = humano + robô (os mesmos números dos cartões acima).` : `NS = atendidas em até ${corte} min ÷ atendidas. <b>Humano</b> é o NS da Manobra (os mesmos números dos cartões acima); <b>Robô</b> é a automação e não entra nesse NS; <b>Total</b> soma os dois.`}</div>
-      <div style="overflow-x:auto;margin-top:8px"><table class="conf tsel fr-tab"><thead><tr><th>${t === 'DIA' ? 'DIA' : t === 'SEMANA' ? 'SEMANA' : 'MÊS'}</th><th>TOTAL</th><th>HUMANO</th><th>ROBÔ</th></tr></thead><tbody>${linhas}</tbody></table></div>
-      <div class="small muted" style="margin-top:6px">Em cada célula: NS e, embaixo, ${r2 ? 'as manobras' : 'as solicitações'}.</div></div>`;
-  }
 
-  // B2C com histórico (v3.17.1): antes de o dia em que a TEL começou (consolidado.js `desde`), o B2C é só o C.O.; o período inteiro antes dela leva "só C.O." e o que a atravessa, "TEL desde dd/mm"
-  const tagTel = r => r && r.segmento === 'CONSOLIDADO' && r.desde && r.soCo ? ' <span class="prov">só C.O.</span>'
-    : r && r.segmento === 'CONSOLIDADO' && r.desde && r.pre > 0 ? ` <span class="prov">TEL desde ${fmtData(r.desde).slice(0, 5)}</span>` : '';
-  const tagConsolida = sel0 => (basesAtencao() && !sel0 ? ' <span class="prov">base desatualizada</span>' : '');
 
   function redesenharPainel() {
     if (view !== 'painel' || preview || !snaps.length) return;
-    const y = window.scrollY; renderPainel(); window.scrollTo(0, y);
-  }
-  function cardSistemas(t, items) {
-    if (!SIS || (!sisDados && !sisAviso)) return '';
-    return SIS.card(sisDados, items, { modo: t, sel, filtro: t === 'DIA' && filtroDia != null ? WD_PLURAL[filtroDia] : null, erros: sisDados ? sisDados.erros : [], avisos: sisDados ? sisDados.avisos : [], aviso: sisAviso });
+    redesenhar(false);
   }
 
   // ---------------- Dados (importação) ----------------
@@ -663,709 +585,404 @@
     }
   }
 
-  // ---------------- Painel ----------------
-  // Seleção: tocar numa coluna (gráficos) ou linha (tabela) seleciona o período; os cards
-  // passam a mostrar esse período comparado ao anterior. Tocar de novo no selecionado limpa
-  // a seleção e os cards voltam ao último período.
-  let sel = null; // ORDEM do período selecionado no modo atual
-  // Filtro do modo Dia por dia da semana (0 = domingo … 6 = sábado). null = dias corridos.
-  // Com filtro, a série vira só aquele dia da semana: gráficos, tabela e cards comparam
-  // segunda com segunda, terça com terça… Vale só enquanto o app está aberto.
-  let filtroDia = null;
-  const wdDe = r => { const [y, m, d] = r.inicio.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)).getUTCDay(); };
-  const WD_PLURAL = ['domingos', 'segundas', 'terças', 'quartas', 'quintas', 'sextas', 'sábados'];
-  const WD_ULTIMO = ['Último domingo', 'Última segunda', 'Última terça', 'Última quarta', 'Última quinta', 'Última sexta', 'Último sábado'];
-  const WD_ANTERIOR = ['o domingo anterior', 'a segunda anterior', 'a terça anterior', 'a quarta anterior', 'a quinta anterior', 'a sexta anterior', 'o sábado anterior'];
-  // ---- segmento (menu flutuante no topo) ----
-  function setSegmento(sg) {
-    fecharMenuSeg();
-    if (sg === segAtual()) return;
-    segmento = sg; sel = null;
-    if (!MODO_MAPI) try { localStorage.setItem('ns-segmento-hml', sg); } catch (e) {}
-    $('#segNome').textContent = nomeSeg(segAtual());
-    const y = window.scrollY;
-    renderPainel();
-    window.scrollTo(0, y);
-  }
-  function fecharMenuSeg() {
-    const m = document.querySelector('.segmenu'); if (m) m.remove();
-    const b = $('#bSeg'); if (b) b.setAttribute('aria-expanded', 'false');
-    document.removeEventListener('pointerdown', foraMenuSeg, true);
-  }
-  function foraMenuSeg(e) { if (!e.target.closest('.segmenu') && !e.target.closest('#bSeg')) fecharMenuSeg(); }
-  function abrirMenuSeg() {
-    if (document.querySelector('.segmenu')) { fecharMenuSeg(); return; }
-    const atual = segAtual();
-    const corte = sg => { const r = rowsAtual().find(x => segDe(x) === sg); return r ? corteDe(r) : 5; };
-    const m = document.createElement('div');
-    m.className = 'segmenu'; m.setAttribute('role', 'menu');
-    m.style.top = Math.round($('header').getBoundingClientRect().bottom + 6) + 'px';
-    m.innerHTML = segmentosDisp().map(sg => `<button role="menuitemradio" aria-checked="${sg === atual}" class="${sg === atual ? 'on' : ''}" data-seg="${esc(sg)}"><span>${esc(nomeSeg(sg))}<small>NS ${corte(sg)} min${sg === 'CONSOLIDADO' ? ' · C.O. + TEL' : sg === 'B2C_TEL' ? ' · parceira' : ''}</small></span><span class="ck" aria-hidden="true">✓</span></button>`).join('');
-    document.body.appendChild(m);
-    $('#bSeg').setAttribute('aria-expanded', 'true');
-    m.querySelectorAll('button').forEach(b => b.onclick = () => setSegmento(b.dataset.seg));
-    // tocar fora fecha (o pointerdown do toque que abriu já passou: pode registrar na hora)
-    document.addEventListener('pointerdown', foraMenuSeg, true);
-  }
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharMenuSeg(); });
+  // ---------------- Painel (v3.18.0 · repaginação) ----------------
+  // Tela única para as abas B2C (Todos · CO · TEL), Manobra e COE: mesma estrutura, só variam os dados. Contas e desenho em painel.js (puro);
+  // aqui ficam os dados (rowsAtual + módulos), o estado, o HTML dos cards e os eventos. Os números vêm das mesmas linhas de antes: nada é recalculado.
+  const PN = window.NSPainel && window.NSPainel.VERSAO === APP_VERSION ? window.NSPainel : null;
+  const { fmt, pct, pct0, esc: escP, sta, staTxt, rotulo, rotuloCurto, subRotulo, vsRotulo, ddmm, ddmmaa, WDP, WD, IC, varVol, varQtd, varVolC, varPP, vMiniVol, vMiniPP, COR, ROXO, ROXO_CLARO, LARANJA } = PN || {};
+  const S = { tab: 'B2C', fr: 'TOTAL', per: 'DIA', wd: -1, sel: null, fim: null, todos: false, menu: false, basesAberto: false, alvo: null, shModo: 'tela' };
+  let SER = [];                       // série atual (períodos do segmento, tipo e filtro abertos): vistas de painel.js
+  let jan = { sel: 0, fim: 0, ini: 0, k: 0 };
 
-  function setFiltroDia(w) {
-    filtroDia = w; sel = null;
-    const y = window.scrollY;
-    renderPainel();
-    window.scrollTo(0, y);
+  // ---- o que existe no arquivo ----
+  const temSeg = sg => rowsAtual().some(r => segDe(r) === sg && !r.semDados && r.volume > 0);
+  const dispo = () => ({ CO: temSeg('B2C'), TEL: temSeg('B2C_TEL'), MAN: temSeg('B2C_MANOBRA'), COE: temSeg('COE') });
+  const pagina = () => S.tab === 'B2C' ? S.fr : S.tab;                         // TOTAL | CO | TEL | MAN | COE
+  const segDaPag = pg => pg === 'TOTAL' ? (temConsolidado() ? 'CONSOLIDADO' : 'B2C') : pg === 'CO' ? 'B2C' : pg === 'TEL' ? 'B2C_TEL' : pg === 'MAN' ? 'B2C_MANOBRA' : 'COE';
+  const segGuardado = pg => pg === 'TOTAL' ? 'CONSOLIDADO' : segDaPag(pg);      // o que fica na chave ns-segmento-hml
+  const abaDoSeg = sg => sg === 'B2C_MANOBRA' ? { tab: 'MAN', fr: 'TOTAL' } : sg === 'COE' ? { tab: 'COE', fr: 'TOTAL' } : sg === 'B2C' ? { tab: 'B2C', fr: 'CO' } : sg === 'B2C_TEL' ? { tab: 'B2C', fr: 'TEL' } : { tab: 'B2C', fr: 'TOTAL' };
+  const NOME_PG = pg => ({ TOTAL: temConsolidado() ? 'B2C (CO + TEL)' : 'B2C', CO: 'CO', TEL: 'TEL', MAN: 'Manobra', COE: 'COE' })[pg];
+  function normalizaAba() {                                                    // aba ou frente que não existe mais no arquivo: volta ao B2C Todos
+    const d = dispo();
+    if ((S.tab === 'MAN' && !d.MAN) || (S.tab === 'COE' && !d.COE)) { S.tab = 'B2C'; S.fr = 'TOTAL'; }
+    if (S.tab === 'B2C' && !d.CO && !d.TEL) S.tab = d.MAN ? 'MAN' : d.COE ? 'COE' : 'B2C';
+    if (S.fr === 'TEL' && !d.TEL) S.fr = 'TOTAL';
+    if (S.fr === 'CO' && !d.CO) S.fr = 'TOTAL';
+    segmento = segDaPag(pagina());
   }
-  const ORDEM_MODOS = ['DIA', 'SEMANA', 'MES'];
-  let modosDisp = ORDEM_MODOS.slice();
-  const semAnim = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  // troca de modo com efeito de "passar página"; dir = +1 (veio da direita) / -1 (veio da esquerda)
-  function setModo(m, dir) {
-    if (dir == null) dir = Math.sign(ORDEM_MODOS.indexOf(m) - ORDEM_MODOS.indexOf(modo)) || 1;
-    modo = m; sel = null;
-    const y = window.scrollY;
-    renderPainel();
-    window.scrollTo(0, y);
-    const pag = $('#pag');
-    if (!pag || semAnim()) return;
-    pag.style.transition = 'none';
-    pag.style.transform = `translateX(${dir * 38}%)`;
-    pag.style.opacity = '0';
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      pag.style.transition = 'transform .24s cubic-bezier(.2,.8,.2,1), opacity .24s';
-      pag.style.transform = ''; pag.style.opacity = '';
-    }));
+  const manRegra2 = () => frentesInfo ? frentesInfo.regra === 2 : rowsAtual().filter(r => segDe(r) === 'B2C_MANOBRA' && !r.semDados).every(r => r.volume === r.total);
+  const corteSeg = pg => { const sg = segDaPag(pg), r = rowsAtual().find(x => segDe(x) === sg); return r ? corteDe(r) : 5; };
+  const linhaB2c = r => r ? rowsAtual().find(x => x.segmento === 'CONSOLIDADO' && x.ordem === r.ordem && !x.semDados) : null;   // a linha do B2C (CO + TEL) do mesmo período
+
+  Object.assign(S, abaDoSeg(segmento));   // lembra a última aba e frente (ns-segmento-hml); segmento que sumiu do arquivo: normalizaAba() abre o B2C Todos
+  // ---- séries ----
+  function vista(r, soCoForcado) {
+    return { row: r, ini: r.inicio, fim: r.fim, n: r.dias, esperado: r.diasPeriodo, completo: !!r.completo, val: { v: r.volume, t: r.total, a: r.ate }, ns: nsDe(r), meta: metaDe(r),
+      wd: r.tipo === 'DIA' ? PN.wdDe(r.inicio) : null, temMan: !!r.man, manSem: !!r.manSem, soCo: soCoForcado || !!r.soCo, pre: soCoForcado ? r.dias : (r.pre || 0) };
   }
-  function dicaArrastar() {
-    try { if (localStorage.getItem('ns-dica-arrastar-hml')) return; localStorage.setItem('ns-dica-arrastar-hml', '1'); } catch (e) { return; }
-    if (modosDisp.length > 1) setTimeout(() => toast('Dica: arraste para o lado para trocar entre Dia, Semana e Mês', 4000), 600);
+  function serieDe(pg, per, wd) {
+    const sg = segDaPag(pg), forcaSoCo = pg === 'TOTAL' && !temConsolidado();
+    let rs = rowsAtual().filter(r => segDe(r) === sg && r.tipo === per && !r.semDados && r.volume > 0).sort((a, b) => a.ordem.localeCompare(b.ordem));
+    if (per === 'DIA' && wd >= 0) rs = rs.filter(r => PN.wdDe(r.inicio) === wd);
+    return rs.map(r => vista(r, forcaSoCo));
   }
-  // modo vizinho disponível (step +1 = próximo, -1 = anterior), ou null
-  function vizinho(step) {
-    const i = ORDEM_MODOS.indexOf(modo);
-    for (let k = i + step; k >= 0 && k < ORDEM_MODOS.length; k += step) if (modosDisp.includes(ORDEM_MODOS[k])) return ORDEM_MODOS[k];
-    return null;
+  // o dia da semana tem dados no arquivo? (o menu do filtro desativa os outros)
+  const diasComDados = () => new Set(serieDe(pagina(), 'DIA', -1).map(p => p.wd));
+  // a data aberta é a mais recente? (compara com o último período do tipo atual, SEM o filtro de dia da semana)
+  function naMaisRecente() {
+    const todos = serieDe(pagina(), S.per, -1), ult = todos[todos.length - 1], cur = SER[S.sel];
+    return !!cur && !!ult && cur.ini === ult.ini;
   }
-  // arrastar para o lado em qualquer ponto do painel troca Dia ⇄ Semana ⇄ Mês
-  (function gestoArrastar() {
-    let st = null, acabouDeArrastar = false;
-    main.addEventListener('pointerdown', e => {
-      if (view !== 'painel' || e.pointerType === 'mouse' || !e.isPrimary || document.querySelector('.sheet-bg')) return;
-      const pag = $('#pag'); if (!pag) return;
-      st = { x: e.clientX, y: e.clientY, id: e.pointerId, dir: null, dx: 0, pag };
-    });
-    main.addEventListener('pointermove', e => {
-      if (!st || e.pointerId !== st.id) return;
-      const dx = e.clientX - st.x, dy = e.clientY - st.y;
-      if (!st.dir) {
-        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
-        st.dir = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'h' : 'v';
-        if (st.dir === 'h') st.pag.style.transition = 'none';
-      }
-      if (st.dir !== 'h') return;
-      st.dx = dx;
-      const alvo = vizinho(dx < 0 ? 1 : -1);
-      const mov = alvo ? dx : dx * 0.22; // sem vizinho: só um "elástico"
-      st.pag.style.transform = `translateX(${mov}px)`;
-      st.pag.style.opacity = String(1 - Math.min(0.45, Math.abs(mov) / 700));
-    });
-    const fim = e => {
-      if (!st || e.pointerId !== st.id) return;
-      const s = st; st = null;
-      if (s.dir !== 'h') return;
-      acabouDeArrastar = true; setTimeout(() => { acabouDeArrastar = false; }, 350);
-      const W = main.clientWidth, step = s.dx < 0 ? 1 : -1, alvo = vizinho(step);
-      if (alvo && Math.abs(s.dx) > Math.min(70, W * 0.18)) {
-        if (semAnim()) { setModo(alvo, step); return; }
-        s.pag.style.transition = 'transform .14s ease-in, opacity .14s';
-        s.pag.style.transform = `translateX(${-step * W * 0.6}px)`;
-        s.pag.style.opacity = '0';
-        setTimeout(() => setModo(alvo, step), 140);
-      } else {
-        s.pag.style.transition = 'transform .22s cubic-bezier(.2,.8,.2,1), opacity .22s';
-        s.pag.style.transform = ''; s.pag.style.opacity = '';
-      }
-    };
-    main.addEventListener('pointerup', fim);
-    main.addEventListener('pointercancel', fim);
-    // depois de arrastar, o "clique" que o navegador gera não deve selecionar coluna
-    main.addEventListener('click', e => { if (acabouDeArrastar) { e.stopPropagation(); e.preventDefault(); } }, true);
-  })();
-  function toggleSel(ordem) {
-    const y = window.scrollY;
-    sel = sel === ordem ? null : ordem;
-    renderPainel();
-    window.scrollTo(0, y);
+  const reinicia = () => { S.sel = null; S.fim = null; S.todos = false; };
+  const ultimoDoArquivo = () => snaps[0] ? snaps[0].dataRef : '';
+
+  // ---- Manobra (campo "manobra"): humano × robô do período, só se conferir com a linha ----
+  function frentesPeriodo(r) {
+    if (!FRT || !frentesInfo || !r || segDe(r) !== FRT.SEGMENTO) return null;
+    const s = FRT.somar(frentesInfo, r.inicio, r.fim);
+    return FRT.confere(s, r) ? s : null;
   }
-  const LIMITE = { DIA: 7, SEMANA: 12, MES: 12 };   // Dia: 7 dias corridos, ou os 7 últimos do dia da semana filtrado
-  // card 4: qual período está na tela e se ele está completo
-  const DIAS_SEMANA = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
-  const MESES_NOME = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
-  const tituloPeriodo = (t, s) => t === 'DIA' ? (s ? 'Dia selecionado' : 'Último dia') : t === 'SEMANA' ? (s ? 'Semana selecionada' : 'Última semana') : (s ? 'Mês selecionado' : 'Último mês');
-  function valorPeriodo(r) {
-    const [y, m, d] = r.inicio.split('-').map(Number);
-    if (r.tipo === 'DIA') return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${String(y).slice(2)}`;
-    if (r.tipo === 'MES') return `${MESES_NOME[m - 1]}/${String(y).slice(2)}`;
-    return P.rotulo(r).replace('*', '');
+  // pilha de barras do gráfico de volume (cantos arredondados só nas pontas: painel.js)
+  function pilha(p) {
+    const pg = pagina();
+    if (pg === 'TOTAL') { const tel = p.row.tel ? p.row.tel.volume : 0; return [[p.val.v - tel, ROXO], [tel, ROXO_CLARO]]; }
+    if (pg === 'MAN') { const s = frentesPeriodo(p.row); return s && s.regra === 2 ? [[s.h.vol, ROXO], [s.r.vol, LARANJA]] : [[p.val.v, ROXO]]; }
+    return [[p.val.v, pg === 'CO' ? ROXO : ROXO_CLARO]];                      // COE e TEL: roxo claro; CO: roxo escuro
   }
-  function situacaoPeriodo(r) {
-    if (r.tipo === 'DIA') { const [y, m, d] = r.inicio.split('-').map(Number); return DIAS_SEMANA[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]; }
-    const f = r.tipo === 'MES' ? 'o' : 'a';
-    return r.completo ? `complet${f} · ${r.dias} dias` : `<b class="dias">incomplet${f}</b> · ${r.dias} de ${r.diasPeriodo} dias`;
+  const ctxG = () => ({ P: SER, ini: jan.ini, k: jan.k, sel: S.sel, per: S.per, wd: S.wd, M: SER[S.sel] ? SER[S.sel].meta : 0.9, C: corteSeg(pagina()), pil: pilha });
+
+  // ---- topo, faixa de bases, frente ----
+  function atualizaCabecalho() {
+    const d = dispo(), tabs = [['B2C', true], ['MAN', d.MAN], ['COE', d.COE]];
+    document.querySelectorAll('.pnh .tabs [data-tab]').forEach(b => { const t = tabs.find(x => x[0] === b.dataset.tab); b.hidden = !(t && t[1]); b.classList.toggle('on', b.dataset.tab === S.tab); b.setAttribute('aria-selected', String(b.dataset.tab === S.tab)); });
+    document.querySelectorAll('[data-per]').forEach(b => { b.classList.toggle('on', b.dataset.per === S.per); b.setAttribute('aria-selected', String(b.dataset.per === S.per)); });
+    const sub = $('.pnsub'); if (sub) sub.style.top = $('.pnh').offsetHeight + 'px';
+    const bl = $('#bLimpar'); if (bl) { bl.disabled = naMaisRecente(); bl.setAttribute('aria-disabled', String(bl.disabled)); }
+    const nomes = { TOTAL: 'B2C', CO: 'CO', TEL: 'TEL', MAN: 'Manobra', COE: 'COE' };
+    document.title = 'Nível de Serviço · ' + (nomes[pagina()] || '') + ' (HML)';
   }
-  const diasTxt = r => r.completo ? `${r.dias} dias` : `${r.dias} de ${r.diasPeriodo} dias`;
-  // variação com seta: ▲ subiu / ▼ caiu (sem sinal de + ou −)
-  const seta = v => Math.abs(v) < 0.05 ? '' : v > 0 ? '▲ ' : '▼ ';
-  // NS: verde se melhorou (subiu), vermelho se piorou (caiu)
-  // arredonda para 1 casa sem o erro do ponto flutuante (10,35 → 10,4)
-  const r1 = v => Math.round(Math.round(v * 100) / 10) / 10;
-  function pp(v, status) {
-    const a = r1(v);
-    const cls = a === 0 ? 'neu' : a > 0 ? 'up' : 'down';
-    return `<span class="dlt ${cls}">${seta(a)}${Math.abs(a).toFixed(1).replace('.', ',')} p.p.</span>`;
+  function seletorFrente() {
+    if (S.tab !== 'B2C') return '';
+    const d = dispo();
+    return `<div class="seg frsel" id="segFr" role="tablist" aria-label="Frente do B2C">${[['TOTAL', 'Todos', true], ['CO', 'CO', d.CO], ['TEL', 'TEL', d.TEL]].filter(x => x[2]).map(([id, t]) => `<button data-fr="${id}" role="tab" aria-selected="${S.fr === id}" class="${S.fr === id ? 'on' : ''}">${t}</button>`).join('')}</div>`;
   }
-  // volume: só a seta (mais volume não é bom nem ruim)
-  // variação de chamadas recebidas nos cards: subir = vermelho, cair = verde
-  const pc = v => { const a = r1(v * 100); return `<span class="dlt ${a === 0 ? 'neu' : a > 0 ? 'down' : 'up'}">${seta(a)}${Math.abs(a).toFixed(1).replace('.', ',')}%</span>`; };
-  // células da tabela: ▲ verde quando sobe, ▼ vermelho quando cai
-  // inverso = true para chamadas recebidas: receber mais é ruim (vermelho), receber menos é bom (verde)
-  const tdVar = (a, suf, inverso) => a == null ? '<td class="tv nd">—</td>'
-    : `<td class="tv"><span class="dlt ${a === 0 ? 'neu' : (a > 0) !== !!inverso ? 'up' : 'down'}">${a === 0 ? '' : a > 0 ? '▲' : '▼'}${Math.abs(a).toFixed(1).replace('.', ',')}${suf}</span></td>`;
-  function varRecebidas(r, ant) {
-    // período aberto (mês/semana) ainda não tem todos os dias: comparar o total seria injusto
-    if (!ant || !r.completo || !ant.completo || !(ant.volume > 0)) return null;
-    return r1((r.volume / ant.volume - 1) * 100);
-  }
-  const varNs = (r, ant) => ant && r.ns != null && ant.ns != null ? difPP(r.ns, ant.ns) : null;
-  const nomePrev = (t, r) => !r ? 'anterior' : t === 'DIA' ? P.rotulo(r) : P.rotulo(r, true).replace('*', '');
-  function detalhe(d) {
-    const ex = d.extras && Object.keys(d.extras).length ? ' · ' + Object.entries(d.extras).map(([c, v]) => `${c} ${typeof v === 'number' ? String(v).replace('.', ',') : v}`).join(' · ') : '';
-    const base = `${P.rotulo(d)}${d.tipo === 'DIA' ? '' : ` (${diasTxt(d)})`} — NS ${fmtPct(d.ns)} · ${fmtInt(d.volume)} chamadas recebidas`;
-    return base + ex;
+  // Atualização das bases: faixa fina, igual em todas as páginas. Recolhida: "Bases atualizadas" (verde) ou "Bases desatualizadas" + n/total (laranja); tocar abre o detalhe.
+  const basesSeg = () => (basesInfo && basesInfo.segmentos && basesInfo.segmentos[pagina() === 'COE' ? 'COE' : 'B2C']) || null;
+  function faixaBases() {
+    const seg = basesSeg();
+    if (!seg || !Array.isArray(seg.bases) || !seg.bases.length) return '';
+    const s0 = snaps[0], ate = basesInfo.coletado_em || '';
+    const atr = seg.bases.filter(x => x.atrasada).length, warn = atr > 0;
+    const linhas = seg.bases.map(x => {
+      const q = !x.ultimo ? 'sem registro' : x.precisao === 'dia' ? `dados até ${x.ultimo.slice(8, 10)}/${x.ultimo.slice(5, 7)}` : quandoBase(x.ultimo);
+      const r = x.ultimo && x.precisao !== 'dia' && ate ? haQuanto(x.ultimo, ate) : '';
+      return `<div class="base${x.atrasada ? ' atr' : ''}"><i class="pt"></i><span class="n">${escP(x.nome)}</span><span class="h">${escP(q)}${r ? `<small>${escP(r)}</small>` : ''}</span></div>`;
+    }).join('');
+    const ic = warn
+      ? '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="#FF9901"/><path d="M8 4v5" stroke="#fff" stroke-width="2" stroke-linecap="round"/><circle cx="8" cy="11.8" r="1.1" fill="#fff"/></svg>'
+      : '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="#99CC33"/><path d="M4.6 8.3l2.2 2.2 4.6-4.8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const pub = s0 ? `Dados até <b>${ddmmaa(s0.dataRef)}</b> · publicado ${fmtDT(s0.publicadoEm || s0.id)}` : '';
+    return `<div class="bstrip${warn ? ' warn' : ''}" role="group" aria-label="Atualização das bases">
+      <button data-act="bases" aria-expanded="${S.basesAberto}">${ic}<span class="tx">${warn ? 'Bases desatualizadas' : 'Bases atualizadas'}</span><span class="ate">dados até ${s0 ? ddmm(s0.dataRef) : '—'}</span>${warn ? `<span class="cnt" aria-label="${atr} de ${seg.bases.length} bases desatualizadas">${atr}/${seg.bases.length}</span>` : ''}<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      ${S.basesAberto ? `<div class="det"><div class="pub">${pub}</div>${linhas}${ate ? `<div class="nota">Hora do último registro de cada base, na coleta de ${escP(quandoBase(ate))}. O NS é do dia anterior: poucas horas de diferença entre as bases é normal.</div>` : ''}</div>` : ''}
+    </div>`;
   }
 
-  function renderPainel() {
-    const per = periodos();
+  // ---- card principal ----
+  function tituloNs(pg, cur) {
+    const C = corteSeg(pg);
+    if (pg === 'COE') return `NS ${C} min · sobre recebidas`;
+    if (pg === 'MAN') return `NS ${C} min${manRegra2() ? '' : ' · humano'}`;
+    return `NS ${C} min${cur.temMan ? ' · com manobra' : ''}`;
+  }
+  const tagTelP = (pg, cur) => pg !== 'TOTAL' ? '' : cur.soCo ? ' <span class="tag">só CO</span>' : cur.pre > 0 && cur.row.desde ? ` <span class="tag">TEL desde ${ddmm(cur.row.desde)}</span>` : '';
+  function numerosDe(pg, cur, prev) {                                           // faixa 4: três números lado a lado
+    const C = corteSeg(pg), v = cur.val, w = prev && prev.val;
+    if (pg === 'MAN') {
+      if (manRegra2()) return [['Manobras', v.v, w && w.v, varVol], [`Em ${C} min`, v.a, w && w.a, varQtd], [`Acima de ${C} min`, v.v - v.a, w && w.v - w.a, varVol]];
+      return [['Solicitações', v.v, w && w.v, varVol], ['Atendidas', v.t, w && w.t, varQtd], [`Em ${C} min`, v.a, w && w.a, varQtd]];
+    }
+    return [['Recebidas', v.v, w && w.v, varVol], [cur.temMan ? 'Atend. + manobras' : 'Atendidas', v.t, w && w.t, varQtd], [`Em ${C} min`, v.a, w && w.a, varQtd]];
+  }
+  function cardNS() {
+    const pg = pagina(), cur = SER[S.sel], prev = SER[S.sel - 1], ult = S.sel === SER.length - 1;
+    const C = corteSeg(pg), M = cur.meta, ns = cur.ns;
+    const mk = (M - .6) / .4 * 100, fill = (Math.max(.6, Math.min(1, ns)) - .6) / .4 * 100, dist = PN.difPP(ns, M) / 100;
+    const completos = cur.completo && prev && prev.completo;
+    const kv = numerosDe(pg, cur, prev);
+    const temParcial = SER.slice(jan.ini, jan.ini + jan.k).some(p => !p.completo);
+    const legParc = `<span><i class="hch"></i>${S.per === 'MES' ? 'mês' : 'semana'} em aberto (parcial)</span>`;
+    const cores = pg === 'TOTAL' ? '<span><i style="background:#642A90"></i>CO</span><span><i style="background:#b48fd3"></i>TEL</span>'
+      : pg === 'MAN' ? (frentesPeriodo(cur.row) && manRegra2() ? '<span><i style="background:#642A90"></i>Humano</span><span><i style="background:#FF9901"></i>Robô</span>' : '<span><i style="background:#642A90"></i>Manobras</span>')
+      : `<span><i style="background:${pg === 'CO' ? '#642A90' : '#b48fd3'}"></i>${pg === 'CO' ? 'CO' : pg === 'TEL' ? 'TEL' : 'Recebidas'}</span>`;
+    const legLinha = `<span><svg width="22" height="10" style="vertical-align:-1px;margin-right:4px" aria-hidden="true"><path d="M1,7 C6,7 7,3 11,3 S16,7 21,6" fill="none" stroke="#FF9901" stroke-width="2.4" stroke-linecap="round"/><circle cx="11" cy="5" r="3.2" fill="#fff" stroke="#FF9901" stroke-width="2"/></svg>NS ${C} min (eixo à direita)</span>`;
+    const dc = diasComDados();
+    const wdMenu = S.per !== 'DIA' ? '' : `<div class="wdbox"><button class="chip${S.wd >= 0 ? ' on' : ''}" data-act="menu" aria-haspopup="menu" aria-expanded="${S.menu}">${S.wd < 0 ? 'Todos os dias' : 'Só ' + WDP[S.wd]} ${IC.dd}</button>
+      ${S.menu ? `<div class="menu" role="menu"><button role="menuitem" data-wd="-1" class="${S.wd < 0 ? 'on' : ''}">Todos os dias ${S.wd < 0 ? IC.ck : ''}</button><hr>${[1, 2, 3, 4, 5, 6, 0].map(w => `<button role="menuitem" data-wd="${w}" class="${S.wd === w ? 'on' : ''}" ${dc.has(w) ? '' : 'disabled'}>Só ${WDP[w]} ${S.wd === w ? IC.ck : ''}</button>`).join('')}</div>` : ''}</div>`;
+    const vol = pg === 'MAN' ? (manRegra2() ? 'Manobras' : 'Solicitações') : 'Recebidas';
+    return `<section class="card" id="cardNs">
+     <div class="ch"><div class="nav"><button class="a" data-act="prev" ${S.sel === 0 ? 'disabled' : ''} aria-label="${PN.unid(S.per)} anterior">${IC.l}</button><span class="d">${rotulo(cur, S.per)}<small>${subRotulo(cur, S.per, ult)}</small></span><button class="a" data-act="next" ${ult ? 'disabled' : ''} aria-label="próximo ${PN.unid(S.per)}">${IC.r}</button></div>${wdMenu}</div>
+     <div class="lbl">${tituloNs(pg, cur)}${tagTelP(pg, cur)}</div>
+     <div class="hero"><div class="big num">${pct(ns)}</div><div style="padding-bottom:5px"><span class="pill ${sta(ns, M)}">${staTxt(ns, M)}</span></div></div>
+     <div class="vs">${prev ? `${varPP(ns, prev.ns)} vs ${vsRotulo(prev, S.per)} · ` : ''}<b class="${dist >= 0 ? 'up' : 'dn'}">${PN.ppTxt(dist * 100)} ${dist >= 0 ? 'acima' : 'abaixo'} da meta</b></div>
+     <div style="margin-top:10px"><div class="mtrack"><div class="mfill" style="width:${fill}%;background:${COR[sta(ns, M)]}"></div><div class="mmark" style="left:${mk}%"></div></div>
+     <div class="mleg"><span style="left:0">60%</span><span style="left:${mk}%;transform:translateX(-50%)">meta ${pct0(M)}</span><span style="right:0">100%</span></div></div>
+     <div class="divi"><div class="lbl"><span>${vol} ${PN.porUnid(S.per, S.wd)}</span></div>${PN.chartVol(ctxG())}
+       <div class="leg">${cores}${legLinha}${temParcial ? legParc : ''}</div></div>
+     <div class="divi"><div class="lbl"><span>NS ${C} min ${PN.porUnid(S.per, S.wd)}</span></div>${PN.chartNS(ctxG())}
+       <div class="leg"><span><i style="background:#99CC33"></i>Meta atingida</span><span><i style="background:#FF9901"></i>Em atenção</span><span><i style="background:#EC357D"></i>Crítico</span><span>- - meta ${pct0(M)}</span>${temParcial ? legParc : ''}</div>
+       <div class="hint">Toque numa coluna ou numa linha da tabela, ou use ‹ ›, para trocar ${S.per === 'MES' ? 'o mês' : S.per === 'SEMANA' ? 'a semana' : 'o dia'}. A página inteira acompanha.</div></div>
+     <div class="divi"><div class="stats">${kv.map(([kk, a, b, fv]) => `<div class="st"><div class="k">${kk}</div><div class="v num">${fmt(a)}</div><div class="x">${prev ? fv(a, b, completos) : '<span class="neu">—</span>'}</div></div>`).join('')}</div></div>
+    </section>`;
+  }
+
+  // ---- Problemas sistêmicos: o mesmo card (sistemas.js), com as mesmas colunas dos gráficos ----
+  const sisItens = () => { const out = []; for (let j = 0; j < jan.k; j++) { const p = SER[jan.ini + j]; out.push({ inicio: p.ini, tipo: S.per, diasPeriodo: p.esperado, completo: p.completo, ordem: String(jan.ini + j) }); } return out; };
+  function cardSistemas() {
+    if (!SIS || (!sisDados && !sisAviso)) return '';
+    return SIS.card(sisDados, sisItens(), { modo: S.per, sel: String(S.sel), filtro: S.per === 'DIA' && S.wd >= 0 ? WDP[S.wd] : null, erros: sisDados ? sisDados.erros : [], avisos: sisDados ? sisDados.avisos : [], aviso: sisAviso });
+  }
+
+  // ---- Composição ----
+  const tituloComp = p => `<div class="ch"><h2>Composição · ${rotuloCurto(p, S.per)}</h2></div>`;
+  // NS com manobra (B2C Todos e CO): geral (o do card), sem manobra e só da manobra, com variação contra o período anterior que também tem a manobra
+  function secManobraNs(p, q) {
+    if (!MNS) return '';
+    const r = p.row, C = corteSeg(pagina());
+    if (!r.man) return r.manSem ? `<div class="sec"><div class="lbl"><span>NS com manobra</span></div><div class="note" style="margin-top:6px">A manobra deste período ainda não chegou completa: o NS acima é o de antes (voz e chat, sem manobra).</div></div>` : '';
+    const pm = q && q.row.man ? q : null;
+    const g = MNS.nsGeral(r), sm = MNS.nsSem(r), mn = MNS.nsManobra(r), m = r.man;
+    const d = (x, y) => y == null ? '<span class="neu">—</span>' : varPP(x, y);
+    const bx = (tt, v, dv, rod) => `<div class="mb"><div class="k">${tt}</div><div class="v num">${pct(v)}</div><div class="x">${dv}</div>${rod}</div>`;
+    return `<div class="sec"><div class="lbl"><span>NS com manobra</span><span>${pm ? 'vs ' + vsRotulo(pm, S.per) : ''}</span></div>
+      <div class="mtri">${bx('Geral', g, d(g, pm && MNS.nsGeral(pm.row)), `<span class="pill ${sta(g, p.meta)}">${staTxt(g, p.meta)}</span>`)}${bx('Sem manobra', sm, d(sm, pm && MNS.nsSem(pm.row)), '<small>voz e chat</small>')}${bx('Manobra', mn, d(mn, pm && MNS.nsManobra(pm.row)), '<small>humano + robô</small>')}</div>
+      <div class="hint">Geral = (voz/chat no corte + manobras até ${C} min) ÷ (atendidas + manobras): ${fmt(m.qtd)} manobras (humano ${fmt(m.hum)} · robô ${fmt(m.rob)}), ${fmt(m.ate5)} até ${C} min.</div></div>`;
+  }
+  function linhaC(cor, nome, sub, q, ns, alvo, m, vq, vns) {
+    const tag = alvo ? `button data-fr="${alvo}"` : 'div';
+    const nsx = ns != null ? `<span class="nsx"><span class="pill ${sta(ns, m)} num">${pct(ns)}</span>${vns ? `<small>${vns}</small>` : ''}</span>` : '<span></span>';
+    return `<${tag} class="rowc"><span class="dot" style="background:${cor}"></span><span class="n">${nome}${sub ? `<small>${sub}</small>` : ''}</span><span class="q num">${q}${vq ? `<small>${vq}</small>` : ''}</span>${nsx}</${alvo ? 'button' : 'div'}>`;
+  }
+  // abertura por canal (canais.js): só aparece se a soma bater com o volume (can.confere / can.confereTel)
+  function secCanais(pg, p, q, ok, nosDias) {
+    if (!CAN || !canaisInfo) return '';
+    const cr = pg === 'TOTAL' ? p.row : linhaB2c(p.row), crQ = q ? (pg === 'TOTAL' ? q.row : linhaB2c(q.row)) : null;
+    const can = cr ? CAN.doPeriodo(canaisInfo, cr) : null, canQ = crQ ? CAN.doPeriodo(canaisInfo, crQ) : null;
+    if (!can || !can.confere) return '';
+    let itens, anterior = null;
+    if (pg === 'CO') { itens = [['Voz', can.voz], ['Vivo +', can.vivo], ['Chat', can.chat]]; if (canQ && canQ.confere) anterior = [canQ.voz, canQ.vivo, canQ.chat]; }
+    else if (pg === 'TEL') { if (!can.confereTel) return ''; itens = [['Voz', can.tvoz]]; if (can.tvivo > 0) itens.push(['Vivo +', can.tvivo]); if (canQ && canQ.confereTel) anterior = [canQ.tvoz, canQ.tvivo]; }
+    else { if (!can.confereTel) return ''; itens = [['Voz', can.b2c.voz], ['Vivo +', can.b2c.vivo], ['Chat', can.b2c.chat]]; if (canQ && canQ.confereTel) anterior = [canQ.b2c.voz, canQ.b2c.vivo, canQ.b2c.chat]; }
+    const tot = itens.reduce((s, x) => s + x[1], 0) || 1, cores = ['#642A90', '#b48fd3', '#d5bfe7'];
+    const okC = ok && !!anterior && (pg === 'TOTAL' ? !nosDias : true);
+    return `<div class="sec"><div class="lbl"><span>Por canal${nosDias || ''}</span><span>recebidas</span></div>
+      <div class="stack">${itens.map((x, j) => `<span style="width:${x[1] / tot * 100}%;background:${cores[j]}"></span>`).join('')}</div>
+      ${itens.map((x, j) => linhaC(cores[j], x[0], '', fmt(x[1]), null, null, null, anterior && okC ? vMiniVol(x[1], anterior[j], true) : '', '')).join('')}</div>`;
+  }
+  function cardComposicao() {
+    const pg = pagina(), p = SER[S.sel], q = SER[S.sel - 1], r = p.row, C = corteSeg(pg);
+    const ok = !!q && p.completo && q.completo;                               // variação de volume só entre períodos completos
+    const tit = tituloComp(p);
+    if (pg === 'TOTAL') {
+      const nota = temConsolidado() ? `Período antes da TEL (indicadores dela desde ${r.desde ? ddmm(r.desde) : '16/11'}): o B2C aqui é só o CO, sem divisão por frente, canal e acionamentos.` : 'Este arquivo não tem a TEL: o B2C aqui é só o CO, sem divisão por frente, canal e acionamentos.';
+      if (p.soCo) return `<section class="card" id="cardComp">${tit}${secManobraNs(p, q)}<div class="sec"><div class="note">${nota}</div></div></section>`;
+      const co = r.co, te = r.tel, tot = co.volume + te.volume, nosDias = p.pre > 0 ? ` · nos dias com TEL (desde ${ddmm(r.desde)})` : '';
+      const okT = !!q && !q.soCo && p.pre === 0 && q.pre === 0, cq = okT ? q.row.co : null, tq = okT ? q.row.tel : null;
+      const mesmaRegra = okT && p.temMan === q.temMan;
+      const man = FRT && frentesInfo && DISP_MAN() ? FRT.doPeriodo(frentesInfo, r) : null, manQ = okT && FRT && frentesInfo ? FRT.doPeriodo(frentesInfo, q.row) : null;
+      const ac = FRT ? FRT.acionamentos(r, man) : null, acQ = FRT && manQ ? FRT.acionamentos(q.row, manQ) : null;
+      const acion = !DISP_MAN() ? '' : ac
+        ? `<div class="sec"><button class="foot" data-tab="MAN"><span>Acionamentos${nosDias ? '<small> (dias com TEL)</small>' : ''}<br><small>${fmt(tot)} recebidas + ${fmt(ac.man)} manobras finalizadas${okT && acQ ? ' · ' + vMiniVol(ac.total, acQ.total, ok) : ''}</small></span><b class="num" style="font-size:20px">${fmt(ac.total)}</b></button></div>`
+        : `<div class="sec"><div class="note">Acionamentos: sem os dados da Manobra para todos os dias deste período, não dá para somar.</div></div>`;
+      return `<section class="card" id="cardComp">${tit}${secManobraNs(p, q)}
+       <div class="sec"><div class="lbl"><span>Por frente${nosDias}</span><span>recebidas · NS</span></div>
+        <div class="stack"><span style="width:${co.volume / tot * 100}%;background:#642A90"></span><span style="width:${te.volume / tot * 100}%;background:#b48fd3"></span></div>
+        ${linhaC('#642A90', 'CO', pct(co.volume / tot) + ' do B2C · toque para abrir', fmt(co.volume), co.ate / co.total, 'CO', r.meta, okT ? vMiniVol(co.volume, cq.volume, ok) : '', mesmaRegra ? vMiniPP(co.ate / co.total, cq.ate / cq.total) : '')}
+        ${linhaC('#b48fd3', 'TEL', pct(te.volume / tot) + ' do B2C · toque para abrir', fmt(te.volume), te.ate / te.total, 'TEL', r.meta, okT ? vMiniVol(te.volume, tq.volume, ok) : '', okT ? vMiniPP(te.ate / te.total, tq.ate / tq.total) : '')}</div>
+       ${secCanais('TOTAL', p, q, ok, nosDias)}
+       ${acion}
+      </section>`;
+    }
+    if (pg === 'CO' || pg === 'TEL') {
+      const cr = linhaB2c(r), crQ = q ? linhaB2c(q.row) : null;
+      const canais = secCanais(pg, p, q, ok, '');
+      let part = '';
+      if (cr && !cr.soCo && dispo().TEL) {
+        const me = pg === 'CO' ? cr.co.volume : cr.tel.volume, tot = cr.co.volume + cr.tel.volume, parcTel = cr.pre > 0;
+        const okT = !!crQ && cr.pre === 0 && !crQ.soCo && crQ.pre === 0;
+        const shQ = okT ? (pg === 'CO' ? crQ.co.volume : crQ.tel.volume) / (crQ.co.volume + crQ.tel.volume) : null;
+        part = `<button class="foot" data-fr="TOTAL" style="margin-top:12px"><span>Participação no B2C${parcTel ? '<small> (dias com TEL)</small>' : ''}<br><small>${fmt(me)} de ${fmt(tot)} recebidas · toque para ver o total${shQ != null ? ' · ' + vMiniPP(me / tot, shQ) : ''}</small></span><b class="num" style="font-size:20px">${pct(me / tot)}</b></button>`;
+      }
+      const corpo = (pg === 'CO' ? secManobraNs(p, q) : '') + canais + part;
+      return corpo ? `<section class="card" id="cardComp">${tit}${corpo}</section>` : '';
+    }
+    if (pg === 'MAN') {
+      const s = frentesPeriodo(r);
+      if (!s) return '';                                                      // sem o campo "manobra" (ou que não confere): sem Composição, como o COE
+      const sq = q ? frentesPeriodo(q.row) : null, r2 = s.regra === 2;
+      const h = s.h, rb = s.r, T = s.t, hq = sq && sq.h, rq = sq && sq.r, Tq = sq && sq.t;
+      const c = (x, xq) => `<td class="num">${fmt(x)}${xq != null ? `<small class="vv">${vMiniVol(x, xq, ok)}</small>` : ''}</td>`;
+      const nsF = f => FRT.ns(f);
+      const nc = (f, fq) => nsF(f) == null ? '<td>—</td>' : `<td><span class="pill ${sta(nsF(f), p.meta)} num">${pct(nsF(f))}</span>${fq && nsF(fq) != null ? `<small class="vv">${vMiniPP(nsF(f), nsF(fq))}</small>` : ''}</td>`;
+      const linhasT = r2
+        ? `<tr><td>Manobras</td>${c(h.vol, hq && hq.vol)}${c(rb.vol, rq && rq.vol)}${c(T.vol, Tq && Tq.vol)}</tr><tr><td>Em ${C} min</td>${c(h.cor)}${c(rb.cor)}${c(T.cor)}</tr><tr><td>NS</td>${nc(h, hq)}${nc(rb, rq)}${nc(T, Tq)}</tr>`
+        : `<tr><td>Solicitações</td>${c(h.vol, hq && hq.vol)}${c(rb.vol, rq && rq.vol)}${c(T.vol, Tq && Tq.vol)}</tr><tr><td>Atendidas</td>${c(h.at)}${c(rb.at)}${c(T.at)}</tr><tr><td>Em ${C} min</td>${c(h.cor)}${c(rb.cor)}${c(T.cor)}</tr><tr><td>NS</td>${nc(h, hq)}${nc(rb, rq)}${nc(T, Tq)}</tr>`;
+      const ph = FRT.parte(h, T), pr = FRT.parte(rb, T);
+      return `<section class="card" id="cardComp">${tit}
+        <div class="lbl" style="display:flex;justify-content:space-between"><span>Manobra · humano × robô</span><span>${r2 ? 'manobras' : 'solicitações'}</span></div>
+        ${ph == null ? '' : `<div class="stack"><span style="width:${ph * 100}%;background:#642A90"></span><span style="width:${pr * 100}%;background:#FF9901"></span></div>
+        <div class="leg" style="justify-content:space-between;font-size:13px;margin:-4px 0 4px"><span><i style="background:#642A90"></i><b>Humano</b> ${pct(ph)}</span><span><i style="background:#FF9901"></i><b>Robô</b> ${pct(pr)}</span></div>`}
+        <table class="mt" style="margin-top:10px"><thead><tr><th></th><th>Humano</th><th>Robô</th><th>Total</th></tr></thead><tbody>${linhasT}</tbody></table>
+        ${q ? `<div class="hint">Embaixo de cada número: variação contra ${vsRotulo(q, S.per)}.</div>` : ''}
+        ${serieHumanoRobo(C)}
+        <div class="note">${r2 ? `Regra do BI: manobras finalizadas (humano + robô), pelo dia da finalização. NS = manobras com espera até ${C} min ÷ manobras; o NS da aba é o do <b>total</b>.` : `NS = atendidas em até ${C} min ÷ atendidas. O NS oficial é o do <b>humano</b>; o robô é a automação e não entra nesse NS; o total soma os dois.`}</div></section>`;
+    }
+    return '';                                                                // COE: sem composição
+  }
+  const DISP_MAN = () => dispo().MAN;
+  // NS de humano e robô como série (aba Manobra): as mesmas colunas dos gráficos, uma linha por período, a selecionada em destaque
+  function serieHumanoRobo(C) {
+    const linhas = [];
+    for (let i = jan.ini + jan.k - 1; i >= jan.ini; i--) {
+      const p = SER[i], s = frentesPeriodo(p.row), ast = p.completo ? '' : '*';
+      const rot = S.per === 'DIA' ? `${PN.dd(p.ini)}/${PN.MES[PN.mm(p.ini)]} <small>${WD[p.wd]}</small>` : S.per === 'SEMANA' ? `${ddmm(p.ini)}${ast}` : rotuloCurto(p, S.per) + ast;
+      const nc = f => { const n = s ? FRT.ns(f) : null; return n == null ? '<td>—</td>' : `<td><span class="pill ${sta(n, p.meta)} num">${pct(n)}</span></td>`; };
+      linhas.push(`<tr data-i="${i}" class="${i === S.sel ? 'sel' : ''}"><td>${rot}</td>${nc(s && s.h)}${nc(s && s.r)}${nc(s && s.t)}</tr>`);
+    }
+    return `<div class="sec"><div class="lbl"><span>NS humano × robô ${PN.porUnid(S.per, S.wd)}</span><span>NS ${C} min</span></div>
+      <table class="mt ser"><thead><tr><th>${PN.NOME_PER[S.per]}</th><th>Humano</th><th>Robô</th><th>Total</th></tr></thead><tbody>${linhas.join('')}</tbody></table>
+      <div class="hint">Mostra quedas de um dos lados que o total esconde. Toque numa linha para abrir o período.</div></div>`;
+  }
+
+  // ---- tabela ----
+  function cardTabela() {
+    const pg = pagina(), idx = [];
+    if (S.todos) for (let i = SER.length - 1; i >= 0; i--) idx.push(i); else for (let i = jan.ini + jan.k - 1; i >= jan.ini; i--) idx.push(i);
+    const nome = S.per === 'DIA' ? 'Dias' : S.per === 'SEMANA' ? 'Semanas' : 'Meses';
+    const lin = idx.map(i => {
+      const p = SER[i], q = SER[i - 1], ast = p.completo ? '' : '*';
+      const a = S.per === 'DIA' ? `${PN.dd(p.ini)}/${PN.MES[PN.mm(p.ini)]} <small>${WD[p.wd]}</small>` : S.per === 'SEMANA' ? `${ddmm(p.ini)}${ast}<small class="ate2">a ${ddmm(p.fim)}</small>` : rotuloCurto(p, S.per) + ast;
+      const dz = S.per === 'DIA' ? '' : `<td class="num dz${p.completo ? '' : ' parc'}">${p.n}/${p.esperado}</td>`;
+      return `<tr data-i="${i}" class="${i === S.sel ? 'sel' : ''}"><td>${a}</td>${dz}<td class="num">${fmt(p.val.v)}</td><td class="num vr">${q ? varVolC(p.val.v, q.val.v, p.completo && q.completo) : '—'}</td><td><span class="pill ${sta(p.ns, p.meta)} num">${pct(p.ns)}</span></td><td class="num vr">${q ? varPP(p.ns, q.ns).replace(' p.p.', '') : '—'}</td></tr>`;
+    }).join('');
+    return `<section class="card" id="cardTab"><div class="ch"><h2>${nome}${S.wd >= 0 && S.per === 'DIA' ? ' · só ' + WDP[S.wd] : ''}</h2><button class="chip" data-act="todos">${S.todos ? 'Ver menos' : `Ver todos (${SER.length})`} ${S.todos ? '' : IC.r}</button></div>
+     <table><thead><tr><th>${nome.slice(0, -1).replace('Mese', 'Mês')}</th>${S.per === 'DIA' ? '' : '<th>Dias</th>'}<th>${pg === 'MAN' ? 'Manob.' : 'Receb.'}</th><th>Var.</th><th>NS</th><th>Var. NS</th></tr></thead><tbody>${lin}</tbody></table>
+     <div class="hint">Var. = variação ${pg === 'MAN' ? 'das manobras' : 'das recebidas'} (%) · Var. NS = em pontos percentuais; sempre contra ${S.per === 'DIA' ? (S.wd >= 0 ? 'o mesmo dia da semana anterior' : 'o dia anterior') : S.per === 'SEMANA' ? 'a semana anterior' : 'o mês anterior'}.${S.per === 'DIA' ? '' : ` Dias = dias com dados de ${S.per === 'MES' ? 'cada mês' : 'cada semana'} ${S.per === 'MES' ? '(15/30 = só 15 dias do mês)' : '(1/7 = só 1 dia da semana)'}.`}${SER.some(p => !p.completo) ? ' * período parcial.' : ''}</div></section>`;
+  }
+
+  // ---- desenho da tela ----
+  function renderPainel(anima) {
     const avisoMapi = MODO_MAPI && mapiInfo ? `<div class="banner info small">Visão do MAPI · ${esc(mapiInfo.origem || '')}</div>` : '';
-    const pubErr = avisoMapi + (pubStatus && pubStatus.estado === 'invalido' ? `<div class="banner bad small">Os dados publicados têm erros e foram ignorados — mostrando os últimos dados válidos.</div>` : '');
-    if (!per.size) {
-      main.innerHTML = `${pubErr}<div class="card empty"><div style="font-size:40px">📊</div><p>Nenhum dado ainda.</p>
-        <button class="btn" id="bGo">Importar o TXT</button></div>`;
-      $('#bGo').onclick = () => go('dados'); return;
+    const pubErr = avisoMapi + (pubStatus && pubStatus.estado === 'invalido' ? '<div class="banner bad small">Os dados publicados têm erros e foram ignorados — mostrando os últimos dados válidos.</div>' : '');
+    document.body.classList.add('pnv');
+    if (!PN) { main.innerHTML = '<div class="card"><div class="banner bad">painel.js não carregou na versão certa. Recarregue o app.</div></div>'; return; }
+    normalizaAba();
+    SER = serieDe(pagina(), S.per, S.wd);
+    if (!SER.length && S.wd >= 0) { S.wd = -1; SER = serieDe(pagina(), S.per, -1); }           // dia da semana sem dados: volta aos dias corridos
+    if (!SER.length) {
+      const outro = ['DIA', 'SEMANA', 'MES'].find(t => serieDe(pagina(), t, -1).length);
+      if (outro && outro !== S.per) { S.per = outro; reinicia(); SER = serieDe(pagina(), S.per, -1); }
     }
-    const all = [...per.values()].sort((a, b) => a.ordem.localeCompare(b.ordem));
-    const por = t => all.filter(r => r.tipo === t);
-    if (!por(modo).length) { modo = ['DIA', 'SEMANA', 'MES'].find(t => por(t).length); sel = null; }
-    let serie = por(modo);
-    if (modo === 'DIA' && filtroDia != null) {
-      const f = serie.filter(r => wdDe(r) === filtroDia);
-      if (f.length) serie = f; else filtroDia = null;    // dia da semana sem dados: volta aos dias corridos
-    }
-    const items = serie.slice(-LIMITE[modo]);
-    if (sel && !items.some(r => r.ordem === sel)) sel = null; // período saiu da janela/dados
+    if (!SER.length) { main.innerHTML = `${pubErr}<div class="card empty"><p>Nenhum dado para esta visão.</p><button class="btn" id="bGo">Importar o TXT</button></div>`; if ($('#bGo')) $('#bGo').onclick = () => go('dados'); atualizaCabecalho(); return; }
+    if (S.alvo) { S.sel = PN.indiceDaData(SER, S.alvo); S.fim = null; S.alvo = null; }          // veio de outra aba/frente: a mesma data (ou o período que a contém)
+    jan = PN.janela(SER.length, S.sel, S.fim); S.sel = jan.sel; S.fim = jan.fim;
     const s0 = snaps[0];
-    const selRow = sel ? items.find(r => r.ordem === sel) : null;
-    main.innerHTML = `${pubErr}
-      <div class="card topbar">
-        <div class="seg" role="tablist" aria-label="TIPO_PERIODO">
-          ${['DIA', 'SEMANA', 'MES'].map(t => `<button role="tab" data-m="${t}" class="${modo === t ? 'on' : ''}" ${por(t).length ? '' : 'disabled'}>${NOME[t]}</button>`).join('')}
-        </div>
-        <div class="meta-line" style="margin-top:10px"><span>Dados até <b>${fmtData(s0.dataRef)}</b></span><span>${s0.origem === 'publicado' ? 'publicado' : 'importado'} ${fmtDT(s0.publicadoEm || s0.id)}</span></div>
-        ${selRow ? `<button class="selchip" id="bLimpar" aria-label="Limpar seleção"><span class="t">Selecionado: <b>${esc(P.rotulo(selRow))}</b> · toque para limpar</span><span aria-hidden="true">✕</span></button>` : ''}
-      </div>
-      ${cardBases()}
-      <div id="pag">${painelTipo(modo, items, serie, all)}</div>`;
-    modosDisp = ORDEM_MODOS.filter(t => por(t).length);
-    dicaArrastar();
-    ligarBases();
-    main.querySelectorAll('.seg button').forEach(b => b.onclick = () => { if (b.dataset.m !== modo) setModo(b.dataset.m); });
-    main.querySelectorAll('.cotelc [data-seg]').forEach(b => { b.onclick = () => setSegmento(b.dataset.seg); b.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSegmento(b.dataset.seg); } }; });
-    if ($('#bLimpar')) $('#bLimpar').onclick = () => toggleSel(sel);
-    // filtro por dia da semana: tocar liga; tocar no mesmo de novo ou no ✕ desliga
-    main.querySelectorAll('.wdf button[data-wd]').forEach(b => b.onclick = () => { const w = +b.dataset.wd; setFiltroDia(filtroDia === w ? null : w); });
-    if ($('#bWdx')) $('#bWdx').onclick = () => setFiltroDia(null);
-    bindTaps(items);
-    if (SIS) SIS.ligar(main, { dados: sisDados, items, rerender: redesenharPainel, toggleSel });
+    main.classList.toggle('anima', !!anima);
+    main.innerHTML = pubErr + faixaBases() + seletorFrente() + cardNS() + cardSistemas() + cardComposicao() + cardTabela() +
+      `<div class="footer">Nível de Serviço v${APP_VERSION} · Dados até ${ddmmaa(s0.dataRef)} · publicado ${fmtDT(s0.publicadoEm || s0.id)}</div>`;
+    atualizaCabecalho();
+    if (SIS) SIS.ligar(main, { dados: sisDados, items: sisItens(), rerender: redesenharPainel, toggleSel: o => { S.sel = +o; S.menu = false; redesenhar(false); } });
   }
+  function redesenhar(anima) { const y = window.scrollY; renderPainel(anima); window.scrollTo(0, y); }
+  function guardaSegmento() { if (!MODO_MAPI) try { localStorage.setItem('ns-segmento-hml', segGuardado(pagina())); } catch (e) {} }
+  const dataAtual = () => SER[S.sel] && SER[S.sel].ini;
+  function trocaPagina(tab, fr) {
+    S.alvo = dataAtual(); S.tab = tab; if (fr) S.fr = fr; S.menu = false; S.todos = false;
+    if (SIS) SIS.fecharFolha();
+    guardaSegmento(); renderPainel(true); window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  const mudaSel = d => { const n = S.sel + d; if (n < 0 || n >= SER.length) return; S.sel = n; S.menu = false; redesenhar(false); };
 
-  // CO × TEL (só no B2C e na TEL): lado a lado, com o consolidado embaixo. O CO é o B2C (filas do CO) e a TEL é o segmento B2C_TEL;
-  // cada card traz o NS do período, a variação contra o período anterior e as atendidas. O consolidado soma os dois (no corte ÷ atendidas).
-  function cardCoTel(cur, prev) {
-    const sg = segAtual(); const atual = snaps[0];
-    if (!atual || !cur || (sg !== 'B2C' && sg !== 'B2C_TEL' && sg !== 'CONSOLIDADO') || cur.soCo) return '';
-    const acha = (seg, ordem) => ordem ? rowsAtual().find(r => segDe(r) === seg && r.ordem === ordem && !r.semDados && r.total > 0) : null;   // rowsAtual: o C.O. já com a manobra
-    // no consolidado, o C.O. e a TEL são a parte de cada um NOS MESMOS DIAS do consolidado (mês em que a TEL começou no meio: 8 dias, não 23)
-    const achaCons = ordem => ordem ? rowsAtual().find(r => r.segmento === 'CONSOLIDADO' && r.ordem === ordem && !r.semDados && r.total > 0) : null;
-    const parteDe = (c, k) => c && { ...c[k], meta: c.meta };
-    const cc = achaCons(cur.ordem), ccP = prev && achaCons(prev.ordem);
-    const dosDias = sg === 'CONSOLIDADO';
-    const co = dosDias ? parteDe(cc, 'co') : acha('B2C', cur.ordem), tel = dosDias ? parteDe(cc, 'tel') : acha('B2C_TEL', cur.ordem);
-    if (!co || !tel) return '';                        // período sem a TEL (antes de 16/11/2026): sem o quadro
-    const coP = prev && (dosDias ? parteDe(ccP, 'co') : acha('B2C', prev.ordem)), telP = prev && (dosDias ? parteDe(ccP, 'tel') : acha('B2C_TEL', prev.ordem));
-    const ns = r => r && r.total > 0 ? r.ate / r.total : null;
-    const consol = (a, b) => { const t = (a ? a.total : 0) + (b ? b.total : 0); return t > 0 ? { total: t, ns: ((a ? a.ate : 0) + (b ? b.ate : 0)) / t } : null; };
-    const vs = prev ? ` vs ${esc(nomePrev(modo, prev))}` : '';
-    const dNs = (x, p) => x != null && p != null ? pp(difPP(x, p)) + vs : '<span class="muted">sem período anterior</span>';
-    const dAt = (x, p) => p && p.total > 0 ? tdAt(x.total, p.total) : '';
-    const tdAt = (x, p) => { const a = r1((x / p - 1) * 100); return `<span class="dlt neu">${a === 0 ? '' : a > 0 ? '▲' : '▼'}${Math.abs(a).toFixed(1).replace('.', ',')}%</span>`; };
-    const card = (seg, rot, r, p) => {
-      const n = ns(r), st = situacao(n, metaDe(r));
-      return `<button type="button" class="bx ${seg === 'B2C_TEL' ? 'tel' : 'co'}${seg === sg ? ' cur' : ''}" data-seg="${seg}" aria-label="${rot}: abrir o detalhe">
-        <div class="tt"><b>${rot}</b><span>NS ${corteAtual()} min</span></div>
-        <div class="v">${fmtPct(n)}</div>
-        <div class="d">${dNs(n, ns(p))}</div>
-        ${st ? `<div style="margin-top:6px"><span class="pill ${st}">${stNome(st)}</span></div>` : ''}
-        <div class="m"><span>Atendidas</span><b>${fmtInt(r.total)}</b></div>
-        <div class="m m2"><span>${prev ? `vs ${esc(nomePrev(modo, prev))}` : ''}</span>${prev ? (p ? dAt(r, p) : '') : ''}</div>
-      </button>`;
-    };
-    // o consolidado vem da linha CONSOLIDADO do período (mesmos dias dos dois); sem ela, soma dos dois como antes
-    const deLinha = l => l && l.total > 0 ? { total: l.total, ns: l.ate / l.total } : null;
-    const c = deLinha(cc) || consol(co, tel), cp = deLinha(ccP) || consol(coP, telP);
-    const dC = c && cp ? pp(difPP(c.ns, cp.ns)) : '';
-    return `<div class="card cotelc"><h2>CO × TEL · ${esc(P.rotulo(cur, modo !== 'DIA'))}</h2>
-      <div class="cotel">${card('B2C', 'CO', co, coP)}${card('B2C_TEL', 'TEL', tel, telP)}</div>
-      ${sg === 'CONSOLIDADO' ? '' : `<div class="cons" role="button" tabindex="0" data-seg="CONSOLIDADO" aria-label="Abrir o B2C (C.O. + TEL)"><span style="white-space:nowrap">B2C</span><span><b>${fmtPct(c.ns)}</b> C.O. + TEL ${dC ? '· ' + dC : ''} ›</span></div>`}
-      <div class="dica2">Meta ${p1(metaDe(co))}% · toque num card para abrir o detalhe do CO ou da TEL${sg === 'CONSOLIDADO' ? '' : ', ou no B2C'}</div></div>`;
-  }
+  // ---- eventos ----
+  document.addEventListener('click', e => {
+    if (!document.body.classList.contains('pnv') || view !== 'painel' && !MODO_MAPI) return;
+    if (e.target.closest('.sheet-bg')) return;
+    const b = e.target.closest('[data-tab],[data-fr],[data-per],[data-wd],[data-act],[data-i]');
+    if (!b) { if (S.menu) { S.menu = false; redesenhar(false); } return; }
+    const d = b.dataset;
+    if (b.disabled) return;
+    if (d.tab) { if (S.tab !== d.tab) trocaPagina(d.tab, d.tab === 'B2C' ? S.fr : 'TOTAL'); return; }
+    if (d.fr) { if (S.tab !== 'B2C' || S.fr !== d.fr) trocaPagina('B2C', d.fr); return; }
+    if (d.per) { if (S.per !== d.per) { S.per = d.per; S.wd = -1; S.menu = false; reinicia(); if (SIS) SIS.fecharFolha(); renderPainel(true); } return; }
+    if (d.wd != null) { const w = +d.wd; S.menu = false; if (w !== S.wd) { S.wd = w; reinicia(); renderPainel(true); } else redesenhar(false); return; }
+    if (d.i != null) { S.sel = +d.i; S.menu = false; redesenhar(false); return; }
+    if (d.act === 'menu') { S.menu = !S.menu; redesenhar(false); return; }
+    if (d.act === 'prev') { mudaSel(-1); return; }
+    if (d.act === 'next') { mudaSel(1); return; }
+    if (d.act === 'limpar') { if (!naMaisRecente() || S.wd >= 0) { S.wd = -1; S.menu = false; reinicia(); renderPainel(true); window.scrollTo({ top: 0, behavior: 'smooth' }); toast('Voltou para a data mais recente.'); } return; }
+    if (d.act === 'bases') { S.basesAberto = !S.basesAberto; redesenhar(false); return; }
+    if (d.act === 'todos') { S.todos = !S.todos; redesenhar(false); return; }
+  });
+  document.addEventListener('keydown', e => {
+    if (!document.body.classList.contains('pnv') || document.querySelector('.sheet-bg')) return;
+    if (e.key === 'Escape' && S.menu) { S.menu = false; redesenhar(false); return; }
+    if (e.target.closest('input,textarea')) return;
+    if (e.key === 'ArrowLeft') mudaSel(-1);
+    if (e.key === 'ArrowRight') mudaSel(1);
+  });
+  // arrastar para o lado (≥ 60 px, bem mais horizontal que vertical) sobre os cards troca o PERÍODO selecionado; no card de Problemas sistêmicos não vale (ele rola de lado)
+  let toque = null;
+  document.addEventListener('touchstart', e => {
+    toque = document.body.classList.contains('pnv') && e.touches.length === 1 && e.target.closest('#main .card') && !e.target.closest('#cardSis') && !document.querySelector('.sheet-bg') ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+  }, { passive: true });
+  document.addEventListener('touchend', e => {
+    if (!toque) return;
+    const dx = e.changedTouches[0].clientX - toque.x, dy = e.changedTouches[0].clientY - toque.y; toque = null;
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    mudaSel(dx > 0 ? -1 : 1);
+  }, { passive: true });
 
-  // NS com manobra (regra do analista, 01/12/2026), só no C.O. e no B2C (C.O. + TEL): o NS GERAL (o da meta, acima) já leva as manobras (humano + robô) nas
-  // atendidas e no corte; aqui aparecem ao lado o NS SEM manobra (voz e chat, o de antes) e o NS só da manobra, ambos só informativos. Sem o campo
-  // "manobra_ns" o cartão some; período que a manobra não cobre inteiro avisa e fica com o NS de antes. Não muda o VOLUME.
-  function cardNsManobra(cur, prev) {
-    const sg = segAtual();
-    if (!MNS || !cur || (sg !== 'B2C' && sg !== 'CONSOLIDADO')) return '';
-    const rot = esc(P.rotulo(cur, modo !== 'DIA'));
-    if (!cur.man) {
-      return cur.manSem ? `<div class="card cardnsm"><h2>NS com manobra · ${rot}</h2>
-        <div class="small muted">A manobra deste período ainda não chegou completa: o NS acima é o de antes (voz e chat, sem manobra).</div></div>` : '';
+  // ---------------- Compartilhar (WhatsApp, Teams e imagem): "o que está na tela" ou "resumo completo" ----------------
+  const APP_URL = PN ? PN.APP_URL : 'https://wro1984.github.io/CO_Painel/';
+  // contexto de mensagem: o que está na tela (modo 'tela') ou Dia sem filtro na data mais recente + Dia/Semana/Mês juntos (modo 'resumo')
+  function ctxCompartilhar(modo) {
+    const pg = pagina(), C = corteSeg(pg), vol = pg === 'MAN' ? 'Manobras' : 'Chamadas recebidas';
+    if (modo === 'resumo') {
+      const dias = serieDe(pg, 'DIA', -1), ult = dias[dias.length - 1];
+      return { pg, C, vol, per: 'DIA', wd: -1, P: dias, sel: dias.length - 1, ult, nomePg: NOME_PG(pg), tag: pg === 'TOTAL' && ult && ult.soCo ? ' · só CO' : '', temMan: !!(ult && ult.temMan) };
     }
-    const pm = prev && prev.man ? prev : null;           // só compara com período que também tem a manobra (senão seria NS de regras diferentes)
-    const dl = (a, b) => a != null && b != null ? pp(difPP(a, b)) : '<span class="muted">—</span>';       // o "vs período" vai no rodapé (a caixa é estreita)
-    const g = MNS.nsGeral(cur), sm = MNS.nsSem(cur), mn = MNS.nsManobra(cur);
-    const bx = (cls, titulo, v, d, rodape) => `<div class="bx ${cls}"><div class="tt">${titulo}</div><div class="v">${fmtPct(v)}</div><div class="d">${d}</div><div class="m">${rodape}</div></div>`;
-    const m = cur.man, st = situacao(g, cur.meta);
-    return `<div class="card cardnsm"><h2>NS com manobra · ${rot}</h2>
-      <div class="tri">${bx('co', 'NS geral', g, dl(g, pm && MNS.nsGeral(pm)), st ? `<span class="pill ${st}">${stNome(st)}</span>` : '')}${bx('tot', 'Sem manobra', sm, dl(sm, pm && MNS.nsSem(pm)), 'voz e chat')}${bx('man', 'Manobra', mn, dl(mn, pm && MNS.nsManobra(pm)), `<b>${fmtInt(m.qtd)}</b> manobras`)}</div>
-      <div class="small muted" style="margin-top:8px">NS geral = (voz/chat no corte + manobras até ${corteAtual()} min) ÷ (atendidas + manobras): ${fmtInt(m.qtd)} manobras (humano ${fmtInt(m.hum)} · robô ${fmtInt(m.rob)}), ${fmtInt(m.ate5)} até ${corteAtual()} min.${sg === 'CONSOLIDADO' ? ' No B2C, sem manobra = C.O. sem manobra + TEL.' : ''} O NS sem manobra e o da manobra são só informativos; as chamadas recebidas não mudam.${pm ? ` Variação em p.p. contra ${esc(nomePrev(modo, prev))}.` : ' Sem período anterior com manobra para comparar.'}</div></div>`;
+    const cur = SER[S.sel];
+    return { pg, C, vol, per: S.per, wd: S.wd, P: SER, sel: S.sel, ult: cur, nomePg: NOME_PG(pg), tag: pg === 'TOTAL' && cur.soCo ? ' · só CO' : '', temMan: !!cur.temMan };
   }
-
-  // Cards só da aba B2C (v3.15.0): Acionamentos, chamadas recebidas por frente (CO, TEL, CO + TEL) e Manobra Off (solicitações, humano, robô).
-  // Seguem o período escolhido (dia, semana, mês). Acionamentos = recebidas do CO + da TEL + solicitações da Manobra (humano + robô).
-  // A Manobra vem do campo opcional "manobra" do dados.json, somada só nos dias que o consolidado cobre; sem ela o Acionamentos mostra "—".
-  function cardsB2C(cur, prev) {
-    if (segAtual() !== 'CONSOLIDADO' || !cur || !cur.co || !cur.tel || cur.soCo) return '';       // período só C.O. (antes da TEL): sem CO × TEL, Acionamentos nem canais
-    const man = FRT && frentesInfo ? FRT.doPeriodo(frentesInfo, cur) : null;
-    const manP = FRT && frentesInfo && prev ? FRT.doPeriodo(frentesInfo, prev) : null;
-    const ac = FRT ? FRT.acionamentos(cur, man) : null, acP = FRT && prev ? FRT.acionamentos(prev, manP) : null;
-    const rot = esc(P.rotulo(cur, modo !== 'DIA'));
-    const pt = fmtInt;
-    const pct = (a, b) => b > 0 ? p1(a / b) + '%' : '—';
-    // variação contra o período anterior, só com os dois períodos completos; inverso: receber mais é ruim (vermelho), menos é bom (verde)
-    const comp = !!(prev && cur.completo && prev.completo);
-    const vs = prev ? ` vs ${esc(nomePrev(modo, prev))}` : '';
-    const dl = (a, b, inverso) => {
-      if (!comp || a == null || b == null || !(b > 0)) return '<span class="dlt neu">—</span>';
-      const v = r1((a / b - 1) * 100);
-      return `<span class="dlt ${v === 0 ? 'neu' : (v > 0) !== !!inverso ? 'up' : 'down'}">${v === 0 ? '' : v > 0 ? '▲ ' : '▼ '}${Math.abs(v).toFixed(1).replace('.', ',')}%</span>`;
-    };
-    const aviso = !prev ? '' : comp ? '' : ' · período parcial';
-    const co = cur.co.volume, tel = cur.tel.volume, tot = co + tel;
-    const cp = prev && prev.co ? prev.co.volume : null, tp = prev && prev.tel ? prev.tel.volume : null;
-    const bx = (cls, titulo, valor, delta, rodape) => `<div class="bx ${cls}"><div class="tt">${titulo}</div><div class="v">${valor}</div><div class="d">${delta}</div><div class="m">${rodape}</div></div>`;
-    let acionamentos;
-    if (ac) {
-      const w = n => (n / ac.total * 100).toFixed(2);
-      acionamentos = `<div class="card cardac"><h2>Acionamentos · ${rot}</h2>
-        <div class="ac-v"><b>${pt(ac.total)}</b>${dl(ac.total, acP && acP.total, true)}${prev ? `<small class="muted">${vs.trim()}${aviso}</small>` : ''}</div>
-        <div class="seg3" role="img" aria-label="CO, TEL e Manobra Off"><span style="width:${w(ac.co)}%;background:var(--p700)"></span><span style="width:${w(ac.tel)}%;background:var(--azulB)"></span><span style="width:${w(ac.man)}%;background:var(--rosa)"></span></div>
-        <div class="leg3"><span><i style="background:var(--p700)"></i>CO ${pt(ac.co)} · ${pct(ac.co, ac.total)}</span><span><i style="background:var(--azulB)"></i>TEL ${pt(ac.tel)} · ${pct(ac.tel, ac.total)}</span><span><i style="background:var(--rosa)"></i>Manobra ${pt(ac.man)} · ${pct(ac.man, ac.total)}</span></div>
-        <div class="small muted">Acionamentos = chamadas recebidas (CO + TEL) + ${man && man.regra === 2 ? 'manobras finalizadas' : 'solicitações'} de Manobra Off (humano e robô).</div></div>`;
-    } else {
-      acionamentos = `<div class="card cardac"><h2>Acionamentos · ${rot}</h2>
-        <div class="ac-v"><b>—</b></div>
-        <div class="small muted">${man ? 'A Manobra Off não cobre todos os dias deste período: não dá para somar.' : 'Sem dados da Manobra Off neste período: o total fica em “—”.'} Acionamentos = chamadas recebidas (CO + TEL) + solicitações de Manobra Off.</div></div>`;
+  function conteudoCompartilhar(modo) {
+    const x = ctxCompartilhar(modo), j = PN.janela(x.P.length, x.sel, modo === 'resumo' ? x.sel : S.fim);
+    if (modo === 'resumo') {
+      return PN.resumoMsg({ C: x.C, vol: x.vol, nomePg: x.nomePg, tagTitulo: x.tag, temMan: x.temMan, blocos: ['DIA', 'SEMANA', 'MES'].map(per => ({ per, P: serieDe(x.pg, per, -1) })) });
     }
-    // abertura do CO como o PBI: Voz, Vivo+ (skills _MM) e Chat (Dani). Só aparece se bater exatamente com o volume do C.O. (canais.js)
-    const can = CAN && canaisInfo ? CAN.doPeriodo(canaisInfo, cur) : null;
-    const canP = CAN && canaisInfo && prev ? CAN.doPeriodo(canaisInfo, prev) : null;
-    // Cada frente aberta no seu canal, como no PBI: CO (Voz, Vivo +, Chat), TEL (Voz; a TEL é voz) e B2C = CO + TEL (Voz, Vivo +, Chat).
-    // O CO só aparece se bater com o volume do C.O.; TEL e B2C só se a TEL também fechar com o volume dela (senão fica só o CO).
-    const canais = can && can.confere ? (() => {
-      const grupo = (titulo, itens, base, alvo) => `<div class="sub3">${titulo}</div>
-        <div class="tri">${itens.map(([cls, nome, v, p]) => bx(cls, nome, pt(v), dl(v, p, true), `<b>${pct(v, base)}</b> do ${alvo}`)).join('')}</div>`;
-      const pc0 = canP && canP.confere ? canP : null, pt0 = canP && canP.confereTel ? canP : null;
-      let h = grupo('CO por canal', [['voz', 'Voz', can.voz, pc0 && pc0.voz], ['vivo', 'Vivo +', can.vivo, pc0 && pc0.vivo], ['chat', 'Chat', can.chat, pc0 && pc0.chat]], co, 'CO');
-      if (can.confereTel) {
-        const it = [['voz', 'Voz', can.tvoz, pt0 && pt0.tvoz]];
-        if (can.tvivo > 0) it.push(['vivo', 'Vivo +', can.tvivo, pt0 && pt0.tvivo]);
-        h += grupo('TEL por canal', it, tel, 'TEL');
-        h += grupo('B2C por canal · CO + TEL', [['voz', 'Voz', can.b2c.voz, pt0 && pt0.b2c.voz], ['vivo', 'Vivo +', can.b2c.vivo, pt0 && pt0.b2c.vivo], ['chat', 'Chat', can.b2c.chat, pt0 && pt0.b2c.chat]], tot, 'B2C');
-      }
-      return `${h}
-        <div class="small muted" style="margin-top:8px">Como no PBI: <b>VOZ + VIVO +</b> (CO) = ${pt(can.voz + can.vivo)} · <b>CHAT</b> = ${pt(can.chat)}${can.confereTel ? ` · <b>TEL</b> = ${pt(can.tvoz + can.tvivo)}` : ''}. Vivo + = atendimento por mensagem (skills _MM); Chat = chat Dani; a TEL é só voz. B2C = CO + TEL.</div>`;
-    })() : '';
-    const recebidas = `<div class="card cardfr"><h2>Chamadas recebidas por frente · ${rot}</h2>
-      <div class="tri">${bx('co', 'CO', pt(co), dl(co, cp, true), `<b>${pct(co, tot)}</b> do total`)}${bx('tel', 'TEL', pt(tel), dl(tel, tp, true), `<b>${pct(tel, tot)}</b> do total`)}${bx('tot', 'CO + TEL', pt(tot), dl(tot, cp != null && tp != null ? cp + tp : null, true), '<b>100%</b>')}</div>
-      ${canais}
-      <div class="small muted" style="margin-top:8px">Mesma conta do PBI: CO = voz + chat; TEL = filas da TEL; sem contar nada duas vezes${prev ? `. Variação${vs}${aviso}` : ''}.</div></div>`;
-    let manobra = '';
-    if (man) {
-      const sem = Math.max(0, man.vol - man.hum - man.rob);
-      const ph = man.vol > 0 ? man.hum / man.vol : null, pr = man.vol > 0 ? man.rob / man.vol : null;
-      const mp = manP && manP.completo ? manP : null;
-      const dm = (a, b, inv) => comp && mp ? dl(a, b, inv) : '<span class="dlt neu">—</span>';
-      manobra = `<div class="card frentes cardman"><h2>Manobra Off · ${rot}</h2>
-        <div class="tri">${bx('man', 'Manobras', pt(man.vol), dm(man.vol, mp && mp.vol, true), man.regra === 2 ? 'finalizadas' : 'solicitações')}${bx('hum', 'Por humano', pt(man.hum), dm(man.hum, mp && mp.hum, false), `<b>${pct(man.hum, man.vol)}</b> das manobras`)}${bx('rob', 'Por robô', pt(man.rob), dm(man.rob, mp && mp.rob, false), `<b>${pct(man.rob, man.vol)}</b> das manobras`)}</div>
-        ${ph == null ? '' : `<div class="fr-bar" style="margin-top:10px" role="img" aria-label="Humano ${pct(man.hum, man.vol)} e robô ${pct(man.rob, man.vol)}"><span class="h" style="width:${(ph * 100).toFixed(2)}%"></span><span class="r" style="width:${(pr * 100).toFixed(2)}%"></span></div>
-        <div class="fr-leg"><span><i class="h"></i>Humano ${pct(man.hum, man.vol)}</span><span><i class="r"></i>Robô ${pct(man.rob, man.vol)}</span>${sem ? `<small>${pt(sem)} sem atendimento</small>` : ''}</div>`}
-        <div class="small muted">${man.completo ? '' : `Manobra com dados em ${man.dias} de ${cur.dias} dias deste período. `}O detalhe (NS, tempo, por período) fica na aba Manobra offline.</div></div>`;
-    }
-    return acionamentos + recebidas + manobra;
+    return PN.conteudoMsg({ P: x.P, ini: j.ini, k: j.k, sel: x.sel, per: x.per, wd: x.wd, C: x.C, vol: x.vol, nomePg: x.nomePg, tagTitulo: x.tag, temManSel: x.temMan,
+      lvR: x.pg === 'MAN' ? 'Manobras' : 'Recebidas', lvT: x.pg === 'MAN' ? '' : x.ult.temMan ? 'Atendidas + manobras' : 'Atendidas' });
   }
-
-  function painelTipo(t, items, serie, all) {
-    const selRow = sel ? items.find(r => r.ordem === sel) : null;
-    const cur = selRow || items[items.length - 1];
-    const ic = serie.indexOf(cur);
-    const prev = ic > 0 ? serie[ic - 1] : null;
-    const dPP = prev && cur.ns != null && prev.ns != null ? difPP(cur.ns, prev.ns) : null;
-    const kc = selRow ? 'kpi ksel' : 'kpi';
-    const frNow = frentesPeriodo(cur);
-    const hum = frNow && frNow.regra !== 2 ? ' · humano' : '';   // aba da Manobra com a divisão (regra antiga): os cartões são só do humano
-    const rotVol = frNow ? (frNow.regra === 2 ? 'Manobras' : 'Solicitações') : 'Chamadas recebidas';   // regra do BI (2): manobras finalizadas, humano + robô
-    // 4 cards no mesmo padrão: título · valor · comparação com o período anterior
-    // 1) NS  2) Chamadas recebidas (total do período, sem média)  3) Distância da meta + situação  4) Período
-    const vsPrev = prev ? ` vs ${esc(nomePrev(t, prev))}` : '';
-    const dVol = varRecebidas(cur, prev);
-    const sVol = !prev ? 'sem período anterior' : dVol == null ? '<span class="parc">parcial</span> · sem variação' : `${pc(dVol / 100)}${vsPrev}`;
-    const sNs = dPP == null ? 'sem período anterior' : `${pp(dPP)}${vsPrev}`;
-    const dMeta = cur.ns == null ? null : difPP(cur.ns, cur.meta);
-    const k = `
-        <div class="${kc} kns"><div class="l">NS ${corteAtual()} min${hum}${cur.man ? ' · com manobra' : ''}${tagTel(cur)}${tagConsolida(selRow)}</div><div class="v">${fmtPct(cur.ns)}</div><div class="s">${sNs}</div></div>
-        <div class="${kc} kvol"><div class="l">${rotVol}${hum}${tagConsolida(selRow)}</div><div class="v">${fmtInt(cur.volume)}</div><div class="s">${sVol}</div></div>
-        <div class="${kc} kdist"><div class="l">Distância da meta</div><div class="v">${dMeta == null ? '—' : pp(dMeta)}</div><div class="s">${cur.status ? `<span class="pill ${cur.status}">${stNome(cur.status)}</span>` : ''}</div></div>
-        <div class="${kc} kper"><div class="l">${t === 'DIA' && filtroDia != null && !selRow ? WD_ULTIMO[filtroDia] : tituloPeriodo(t, !!selRow)}</div><div class="v">${esc(valorPeriodo(cur))}</div><div class="s">${situacaoPeriodo(cur)}</div></div>`;
-    const fd = t === 'DIA' ? filtroDia : null;
-    const tituloNS = t === 'DIA' ? (fd != null ? `NS · ${WD_PLURAL[fd]}` : 'NS por dia') : t === 'SEMANA' ? 'NS por semana' : 'NS por mês';
-    const diasDisp = t === 'DIA' ? new Set(all.filter(r => r.tipo === 'DIA').map(wdDe)) : null;
-    const filtro = t !== 'DIA' ? '<div style="height:12px"></div>' : `
-      <div class="wdf" role="group" aria-label="Comparar o mesmo dia da semana">
-        ${[0, 1, 2, 3, 4, 5, 6].map(w => `<button data-wd="${w}" class="${w === 0 ? 'dom' : ''}${fd === w ? ' on' : ''}" aria-pressed="${fd === w}" ${diasDisp.has(w) ? '' : 'disabled'}>${SEMANA_ABR[w]}</button>`).join('')}
-        ${fd != null ? '<button class="wdx" id="bWdx" aria-label="Remover filtro e voltar aos dias corridos">✕</button>' : ''}
-      </div>`;
-    const legNS = `<div class="legend"><span><i style="background:var(--verdeS)"></i>Meta atingida</span><span><i style="background:var(--amareloS)"></i>Em atenção</span><span><i style="background:var(--vermelhoS)"></i>Crítico</span>${t === 'DIA' ? '' : `<span><i style="background:repeating-linear-gradient(45deg,var(--p300) 0 3px,transparent 3px 6px)"></i>${t === 'MES' ? 'mês aberto' : 'semana aberta'}</span>`}<span><i class="ln dash"></i>meta ${fmtMeta(cur.meta)}</span></div>`;
-    const cab = t === 'DIA' ? 'DIA' : t === 'SEMANA' ? 'SEMANA' : 'MÊS';
-    const dica = 'Toque numa coluna para selecionar · toque de novo para limpar.';
-    const cap = selRow ? esc(detalhe(selRow)) : fd != null ? `Só ${WD_PLURAL[fd]} · ${items.length} mais recentes. ${dica}` : dica;
-    return `
-      ${cardCoTel(cur, prev)}
-      <div class="kpis">${k}</div>
-      ${filtro}
-      ${cardNsManobra(cur, prev)}
-      ${cardsB2C(cur, prev)}
-      ${cardFrentes(t, items, cur)}
-      <div class="card chart"><h2>${t === 'DIA' ? (fd != null ? `Chamadas recebidas e NS · ${WD_PLURAL[fd]}` : 'Chamadas recebidas e NS por dia') : t === 'SEMANA' ? 'Chamadas recebidas e NS por semana' : 'Chamadas recebidas e NS por mês'}</h2>${chartVol(items, t)}
-        <div class="legend"><span><i style="background:var(--barR)"></i>chamadas recebidas</span><span><i class="ln mk" style="border-color:var(--laranjaL)"></i>NS ${corteAtual()} min (eixo à direita)</span></div>
-        <div class="cap${selRow ? ' capsel' : ''}" id="cap2">${selRow ? cap : (t === 'DIA' ? cap : `Hachurado = ${t === 'MES' ? 'mês' : 'semana'} em aberto (total parcial). ` + dica)}</div></div>
-      <div class="card chart"><h2>${tituloNS}</h2>${chartNs(items, t)}${legNS}
-        <div class="cap${selRow ? ' capsel' : ''}" id="cap1">${cap}</div></div>
-      ${cardSistemas(t, items)}
-      <div class="card"><h2>${t === 'DIA' ? (fd != null ? Cap(WD_PLURAL[fd]) : 'Dias') : t === 'SEMANA' ? 'Semanas' : 'Meses'}</h2><div style="overflow-x:auto"><table class="conf tsel">
-        <thead><tr><th>${cab}</th>${t === 'DIA' ? '' : '<th>DIAS</th>'}<th>RECEB.</th><th>VAR.</th><th>NS</th><th>VAR. NS</th></tr></thead><tbody>
-        ${[...items].reverse().map(r => { const ant = serie[serie.indexOf(r) - 1]; return `<tr data-ordem="${r.ordem}" class="${r.ordem === sel ? 'sel' : ''}" aria-selected="${r.ordem === sel}"><td>${esc(P.rotulo(r, t !== 'DIA'))}</td>${t === 'DIA' ? '' : `<td class="${r.completo ? '' : 'dias-aberto'}">${r.completo ? r.dias : r.dias + '/' + r.diasPeriodo}</td>`}
-          <td>${fmtInt(r.volume)}</td>${tdVar(varRecebidas(r, ant), '%', true)}<td><span class="pill ${r.status}">${fmtPct(r.ns)}</span></td>${tdVar(varNs(r, ant), '')}</tr>`; }).join('')}</tbody></table></div>
-        <div class="small muted" style="margin-top:6px">VAR. = variação de chamadas recebidas (%) · VAR. NS = variação do NS (p.p.), sempre contra ${t === 'DIA' ? (fd != null ? WD_ANTERIOR[fd] : 'o dia anterior') : t === 'SEMANA' ? 'a semana anterior' : 'o mês anterior'}.${t === 'DIA' ? '' : ` ${t === 'MES' ? 'Mês aberto' : 'Semana aberta'}: DIAS mostra dias até agora / dias do período; a variação de chamadas só aparece com o período fechado.`}</div></div>`;
+  const msgWhats = modo => modo === 'resumo' ? PN.textoResumo(conteudoCompartilhar('resumo')) : PN.textoWhats(conteudoCompartilhar('tela'));
+  const msgTeams = modo => modo === 'resumo' ? PN.htmlResumo(conteudoCompartilhar('resumo')) : PN.htmlTeams(conteudoCompartilhar('tela'));
+  const msgSimples = modo => PN.simples(msgWhats(modo));
+  function imagemCompartilhar(modo) {
+    const x = ctxCompartilhar(modo), pg = x.pg, j = PN.janela(x.P.length, x.sel, modo === 'resumo' ? x.sel : S.fim), cur = x.P[x.sel], prev = x.P[x.sel - 1];
+    const c = { P: x.P, ini: j.ini, k: j.k, sel: x.sel, per: x.per, wd: x.wd, M: cur.meta, C: x.C, pil: pilha };
+    const kv = numerosDe(pg, cur, prev).map(([k, v]) => [k, fmt(v)]);
+    const tituloNsTxt = `NS ${x.C} MIN${pg === 'COE' ? ' · SOBRE RECEBIDAS' : pg === 'MAN' ? (manRegra2() ? '' : ' · HUMANO') : cur.temMan ? ' · COM MANOBRA' : ''}${pg === 'TOTAL' ? (cur.soCo ? ' · SÓ CO' : cur.pre > 0 && cur.row.desde ? ` · TEL DESDE ${ddmm(cur.row.desde)}` : '') : ''}`;
+    return PN.svgImagem({ c, cur, prev, nomePg: x.nomePg, filtroTxt: x.per === 'DIA' && x.wd >= 0 ? ` · só ${WDP[x.wd]}` : '', fimISO: ultimoDoArquivo(), kv, tituloNs: tituloNsTxt,
+      legV: pg === 'TOTAL' ? 'CO + TEL' : pg === 'MAN' && frentesPeriodo(cur.row) && manRegra2() ? 'humano + robô' : '', volRot: pg === 'MAN' ? 'MANOBRAS' : 'RECEBIDAS', ultimo: x.sel === x.P.length - 1,
+      parcial: x.P.slice(j.ini, j.ini + j.k).some(p => !p.completo) });
   }
-
-  // ---------------- Gráficos (SVG) ----------------
-  const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-  const corStatus = s => s === 'VERDE' ? css('--verdeS') : s === 'AMARELO' ? css('--amareloS') : css('--vermelhoS');
-  // rótulo com contorno da cor do card: legível sobre barra, linha ou grade
-  const halo = () => `paint-order="stroke" stroke="${css('--card')}" stroke-width="3" stroke-linejoin="round"`;
-  function numCurto(v, largo) {
-    if (largo) return fmtInt(v);
-    if (v >= 1000) return (v / 1000).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + 'k';
-    return String(Math.round(v));
-  }
-  function faixaSel(items, L, bw, T, h) {
-    const i = items.findIndex(r => r.ordem === sel);
-    return i < 0 ? '' : `<rect class="selband" x="${L + i * bw + 1}" y="${T - 14}" width="${bw - 2}" height="${h + 14}" rx="6" fill="${css('--selbg')}" stroke="${css('--selln')}" stroke-width="1"/>`;
-  }
-  const opac = r => sel && r.ordem !== sel ? ' opacity=".42"' : '';
-  const SEMANA_ABR = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'];
-  function xLabels(items, t, L, bw, H) {
-    const step = Math.ceil(items.length / (t === 'DIA' ? 14 : 12));
-    return items.map((d, i) => {
-      const cx = L + i * bw + bw / 2, s = d.ordem === sel;
-      const cor = s ? css('--selink') : css('--ink2');
-      if (t === 'DIA') {
-        // dia do mês + dia da semana abreviado (como no calendário); domingo em vermelho
-        if (!(i % step === 0 || i === items.length - 1 || s)) return '';
-        const [yy, mm, dd] = d.inicio.split('-').map(Number);
-        const wd = new Date(Date.UTC(yy, mm - 1, dd)).getUTCDay();
-        const dom = wd === 0;
-        return `<text x="${cx}" y="${H - 22}" font-size="${items.length > 10 ? 9 : 10.5}" font-weight="${s ? 800 : 600}" text-anchor="middle" fill="${dom ? css('--vermelho') : cor}">${filtroDia != null ? ddmm(d) : P.rotulo(d, true)}</text>
-        <text class="wd" x="${cx}" y="${H - 8}" font-size="${items.length > 10 ? 8.5 : 9.5}" font-weight="${dom || s ? 700 : 400}" text-anchor="middle" fill="${dom ? css('--vermelho') : s ? css('--selink') : css('--ink3')}">${SEMANA_ABR[wd]}</text>`;
-      }
-      return `<text x="${cx}" y="${H - 22}" font-size="${items.length > 8 ? 9 : 10.5}" font-weight="${s ? 800 : 600}" text-anchor="middle" fill="${cor}">${P.rotulo(d, true)}</text>
-        <text x="${cx}" y="${H - 8}" font-size="9.5" text-anchor="middle" fill="${s ? css('--selink') : d.completo ? css('--ink3') : css('--user')}" font-weight="${d.completo && !s ? 400 : 700}">${d.dias}d</text>`;
-    }).join('');
-  }
-  // barra com os cantos de cima levemente arredondados (raio 4)
-  const RAIO = 4;
-  function barra(x, yTop, w, yBase, fill, extra = '') {
-    const h = Math.max(0, yBase - yTop); if (h <= 0) return '';
-    const r = Math.min(RAIO, w / 2, h);
-    return `<path d="M${x},${yBase} V${yTop + r} A${r},${r} 0 0 1 ${x + r},${yTop} H${x + w - r} A${r},${r} 0 0 1 ${x + w},${yTop + r} V${yBase} Z" fill="${fill}" ${extra}/>`;
-  }
-  const largura = bw => Math.max(8, Math.min(28, bw * 0.56));
-  // linha tracejada da meta: um trecho por coluna, na meta daquela coluna (meta igual = linha reta contínua)
-  function linhaMeta(items, x0, bw, y, cor, dash, sw) {
-    const segs = []; let ini = 0;
-    for (let i = 1; i <= items.length; i++) if (i === items.length || metaDe(items[i]) !== metaDe(items[ini])) { segs.push([ini, i, metaDe(items[ini])]); ini = i; }
-    return segs.map(([a, b, m]) => `<line class="metaln" x1="${(x0 + a * bw).toFixed(1)}" x2="${(x0 + b * bw).toFixed(1)}" y1="${y(m).toFixed(1)}" y2="${y(m).toFixed(1)}" stroke="${cor}" stroke-dasharray="${dash}" stroke-width="${sw}"/>`).join('');
-  }
-  function chartNs(items, t) {
-    const mensal = t !== 'DIA';
-    const W = 360, H = 220, L = 22, R = 6, T = 24, B = 40, iw = W - L - R, ih = H - T - B;
-    const vals = items.map(d => d.ns ?? 0);
-    const lo = Math.max(0, Math.floor((Math.min(...vals, ...items.map(metaDe)) - 0.05) * 10) / 10), hi = 1;
-    const y = v => T + ih - (v - lo) / (hi - lo) * ih;
-    const bw = iw / items.length;
-    const w = largura(bw);
-    let g = '';
-    for (let v = lo; v <= hi + 1e-9; v += 0.1) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${css('--line')}"/><text x="${L - 3}" y="${y(v) + 3}" font-size="7.5" text-anchor="end" fill="${css('--ink3')}">${Math.round(v * 100)}</text>`;
-    const bars = items.map((d, i) => {
-      const x = L + i * bw + (bw - w) / 2, yt = y(d.ns ?? lo), yb = y(lo);
-      return `<g${opac(d)}>${barra(x, yt, w, yb, corStatus(d.status))}${!d.completo ? barra(x, yt, w, yb, 'url(#hatch)') : ''}</g>`;
-    }).join('');
-    const fs = bw >= 34 ? 10.5 : bw >= 24 ? 9 : 7.5;
-    const vl = items.map((d, i) => d.ns == null ? '' : `<text class="vlab" x="${L + i * bw + bw / 2}" y="${y(d.ns) - 5}" font-size="${d.ordem === sel ? fs + 1 : fs}" font-weight="800" text-anchor="middle" fill="${d.ordem === sel ? css('--selink') : css('--ink')}" ${halo()}${opac(d)}>${p1(d.ns)}</text>`).join('');
-    const hits = items.map((d, i) => `<rect class="hit" data-i="${i}" x="${L + i * bw}" y="${T - 14}" width="${bw}" height="${ih + B + 14}" fill="transparent"/>`).join('');
-    return `<svg viewBox="0 0 ${W} ${H}" id="ch1" role="img" aria-label="NS">
-      <defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3" height="6" fill="#fff" fill-opacity=".5"/></pattern></defs>
-      ${faixaSel(items, L, bw, T, ih + B)}${g}${bars}${linhaMeta(items, L, bw, y, css('--ink2'), '4 3', 1.5)}
-      ${vl}${xLabels(items, t, L, bw, H)}${hits}</svg>`;
-  }
-  // Chamadas recebidas (barras com o total, eixo esquerdo) + NS 5 min (linha com marcadores e rótulo, eixo direito)
-  function chartVol(items, t) {
-    const mensal = t !== 'DIA';
-    const W = 360, H = 226, L = 26, R = 24, T = 24, B = 40, iw = W - L - R, ih = H - T - B;
-    const k = () => 1; // sempre o total do período (sem média por dia)
-    const max = Math.max(...items.map(d => d.volume * k(d))) * 1.02 || 1;
-    const nice = Math.pow(10, Math.floor(Math.log10(max))); const stepV = max / nice > 5 ? nice * 2 : max / nice > 2 ? nice : nice / 2;
-    const y = v => T + ih - v / max * ih;
-    // eixo direito do NS: mesma faixa usada no gráfico de NS
-    const lo = Math.max(0, Math.floor((Math.min(...items.map(d => d.ns ?? 1), ...items.map(metaDe)) - 0.05) * 10) / 10), hi = 1;
-    const yn = v => T + ih - (v - lo) / (hi - lo) * ih;
-    const bw = iw / items.length;
-    const w = largura(bw);
-    const largo = bw >= 40;
-    const fs = bw >= 34 ? 9.5 : bw >= 24 ? 8.5 : 7.5;
-    let g = '';
-    for (let v = 0; v <= max; v += stepV) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${css('--line')}"/><text x="${L - 3}" y="${y(v) + 3}" font-size="7.5" text-anchor="end" fill="${css('--ink3')}">${v >= 1000 ? (v / 1000).toLocaleString('pt-BR') + 'k' : Math.round(v)}</text>`;
-    for (let v = lo; v <= hi + 1e-9; v += 0.1) g += `<text class="axr" x="${W - R + 3}" y="${yn(v) + 3}" font-size="7.5" text-anchor="start" fill="${css('--laranjaL')}">${Math.round(v * 100)}%</text>`;
-    const bars = items.map((d, i) => {
-      const x0 = L + i * bw + (bw - w) / 2, f = k(d), yb = y(0), yt = y(d.volume * f);
-      return `<g class="grp"${opac(d)}>${barra(x0, yt, w, yb, css('--barR'), 'class="b-vol"')}${!d.completo ? barra(x0, yt, w, yb, 'url(#hatchV)') : ''}</g>`;
-    }).join('');
-    const labs = items.map((d, i) => {
-      const s2 = d.ordem === sel, f = k(d);
-      return `<text class="vlab" x="${L + i * bw + bw / 2}" y="${(y(d.volume * f) - 5).toFixed(1)}" font-size="${s2 ? fs + .5 : fs}" font-weight="700" text-anchor="middle" fill="${s2 ? css('--selink') : css('--ink2')}" ${halo()}${opac(d)}>${numCurto(d.volume * f, largo)}</text>`;
-    }).join('');
-    const pts = items.map((d, i) => d.ns == null ? null : [L + i * bw + bw / 2, yn(d.ns), d]).filter(Boolean);
-    // rótulo do NS: em cima ou embaixo do marcador (ou na diagonal), onde não encavalar
-    // com o total de chamadas, com os marcadores, com a linha ou com outro rótulo
-    const fsN = bw >= 34 ? 9 : bw >= 24 ? 8.5 : 7.5;
-    const corLab = css('--nsLab');
-    const curva = amostrasCurva(pts);
-    const obst = items.map((d, i) => { const fv = d.ordem === sel ? fs + .5 : fs, x = L + i * bw + bw / 2, yv = y(d.volume) - 5, hwv = numCurto(d.volume, largo).length * fv * 0.3 + 1.5; return [x - hwv, yv - fv * 0.95 - 1.5, x + hwv, yv + fv * 0.25 + 1.5]; })
-      .concat(pts.map(p => { const r = (p[2].ordem === sel ? 5 : 3.6) + 1.6; return [p[0] - r, p[1] - r, p[0] + r, p[1] + r]; }));
-    const area = [L - 2, 2, W - R + 2, y(0) - 1];
-    const sobre = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
-    const rotNs = pts.map(p => {
-      const [x, py, d] = p, sl = d.ordem === sel, rr = sl ? 5 : 3.6, f = sl ? fsN + .5 : fsN;
-      const txt = p1(d.ns), hw = txt.length * f * 0.3 + 1;
-      const cima = py - rr - 2.5 - f * 0.22, baixo = py + rr + 2.5 + f * 0.92, lado = hw + rr + 2.5;
-      // posições: em cima, embaixo e ao lado; deslocamento horizontal de 0, meio ou um "lado" (menor = preferido),
-      // encostando na borda do gráfico quando passar dela
-      const cands = [];
-      for (const [b, pv] of [[cima, 0], [baixo, 0.5], [py - f * 0.2, 3]])
-        for (const [dx, ph] of [[0, 0], [-0.5, 1], [0.5, 1], [-1, 2], [1, 2]]) {
-          if (pv === 3 && dx === 0) continue;              // no meio da altura, só ao lado (senão cobre o marcador)
-          const cx = Math.min(Math.max(x + dx * lado, area[0] + hw), area[2] - hw);
-          cands.push([cx, b, pv + ph + Math.abs(cx - x) / lado * 0.5]);
-        }
-      let best = null;
-      for (const [cx, b, pref] of cands) {
-        const bx = [cx - hw, b - f * 0.92, cx + hw, b + f * 0.22];
-        let c = pref;
-        for (const o of obst) { const a = sobre(bx, o); if (a > 0) c += 50 + a; }
-        if (curva.some(q => q[0] > bx[0] - 1 && q[0] < bx[2] + 1 && q[1] > bx[1] - 1 && q[1] < bx[3] + 1)) c += 20;
-        if (bx[0] < area[0] || bx[2] > area[2] || bx[1] < area[1] || bx[3] > area[3]) c += 1000;
-        if (!best || c < best.c) best = { c, cx, b, bx };
-      }
-      obst.push(best.bx);
-      return `<text class="nslab" x="${best.cx.toFixed(1)}" y="${best.b.toFixed(1)}" font-size="${f}" font-weight="800" text-anchor="middle" fill="${corLab}">${txt}</text>`;
-    });
-    const linha = pts.length ? `<path class="nsline" d="${curvaSuave(pts)}" fill="none" stroke="${css('--laranjaL')}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" opacity="${sel ? .65 : 1}"/>
-      ${pts.map((p, j) => `<g class="nsptg"${opac(p[2])}><circle class="nsmk" cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${p[2].ordem === sel ? 5 : 3.6}" fill="${css('--card')}" stroke="${css('--laranjaL')}" stroke-width="2.2"/>${rotNs[j]}</g>`).join('')}` : '';
-    const hits = items.map((d, i) => `<rect class="hit" data-i="${i}" x="${L + i * bw}" y="${T - 14}" width="${bw}" height="${ih + B + 14}" fill="transparent"/>`).join('');
-    return `<svg viewBox="0 0 ${W} ${H}" id="ch2" role="img" aria-label="Chamadas recebidas e NS">
-      <defs><pattern id="hatchV" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3" height="6" fill="#fff" fill-opacity=".5"/></pattern></defs>
-      ${faixaSel(items, L, bw, T, ih + B)}${g}${bars}${labs}${linha}${xLabels(items, t, L, bw, H)}${hits}</svg>`;
-  }
-  // curva suave monotônica (Fritsch–Carlson): passa pelos pontos sem "estourar" acima/abaixo deles
-  function tangentes(pts) {
-    const n = pts.length, dx = [], m = [], t = new Array(n);
-    for (let i = 0; i < n - 1; i++) { dx[i] = pts[i + 1][0] - pts[i][0]; m[i] = (pts[i + 1][1] - pts[i][1]) / dx[i]; }
-    t[0] = m[0]; t[n - 1] = m[n - 2];
-    for (let i = 1; i < n - 1; i++) t[i] = m[i - 1] * m[i] <= 0 ? 0 : (m[i - 1] + m[i]) / 2;
-    for (let i = 0; i < n - 1; i++) {
-      if (m[i] === 0) { t[i] = 0; t[i + 1] = 0; continue; }
-      const a = t[i] / m[i], b = t[i + 1] / m[i], h = a * a + b * b;
-      if (h > 9) { const k = 3 / Math.sqrt(h); t[i] = k * a * m[i]; t[i + 1] = k * b * m[i]; }
-    }
-    return { dx, t };
-  }
-  function curvaSuave(pts) {
-    const n = pts.length;
-    if (n < 3) return pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('');
-    const { dx, t } = tangentes(pts);
-    let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
-    for (let i = 0; i < n - 1; i++) {
-      const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], h3 = dx[i] / 3;
-      d += ` C${(x0 + h3).toFixed(1)},${(y0 + t[i] * h3).toFixed(1)} ${(x1 - h3).toFixed(1)},${(y1 - t[i + 1] * h3).toFixed(1)} ${x1.toFixed(1)},${y1.toFixed(1)}`;
-    }
-    return d;
-  }
-  // pontos ao longo da curva desenhada (para os rótulos não ficarem em cima da linha)
-  function amostrasCurva(pts) {
-    const n = pts.length, out = [];
-    if (n < 2) return pts.map(p => [p[0], p[1]]);
-    if (n < 3) { for (let k = 0; k <= 40; k++) { const u = k / 40; out.push([pts[0][0] + (pts[1][0] - pts[0][0]) * u, pts[0][1] + (pts[1][1] - pts[0][1]) * u]); } return out; }
-    const { dx, t } = tangentes(pts);
-    for (let i = 0; i < n - 1; i++) {
-      const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], h3 = dx[i] / 3;
-      const c1 = [x0 + h3, y0 + t[i] * h3], c2 = [x1 - h3, y1 - t[i + 1] * h3];
-      for (let k = 0; k <= 30; k++) {
-        const u = k / 30, v = 1 - u;
-        out.push([v * v * v * x0 + 3 * v * v * u * c1[0] + 3 * v * u * u * c2[0] + u * u * u * x1, v * v * v * y0 + 3 * v * v * u * c1[1] + 3 * v * u * u * c2[1] + u * u * u * y1]);
-      }
-    }
-    return out;
-  }
-  function bindTaps(items) {
-    ['#ch1', '#ch2'].forEach(s => {
-      const el = $(s); if (!el) return;
-      el.addEventListener('click', e => { const t = e.target.closest('[data-i]'); if (t) toggleSel(items[+t.dataset.i].ordem); });
-    });
-    main.querySelectorAll('table.tsel tbody tr').forEach(tr => tr.addEventListener('click', () => toggleSel(tr.dataset.ordem)));
-  }
-
-  // ---------------- Compartilhar (WhatsApp) ----------------
-  // Imagem do NS por dia + resumo do último dia; o link do app vai no texto da mensagem
-  // (o WhatsApp não torna clicável um link desenhado dentro da imagem).
-  const APP_URL = 'https://wro1984.github.io/CO_Painel/';
-  const SEMANA_MIN = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
-  const IMG = { W: 1080, H: 1350 };
-  // paleta fixa (clara) para a imagem, independente do modo escuro do aparelho
-  const PAL = {
-    bg: '#F5F3F8', card: '#FFFFFF', line: '#E6E0EE', ink: '#1F1530', ink2: '#5B5068', ink3: '#9A90A8',
-    p800: '#52227A', p700: '#642A90', p500: '#8549B5', p300: '#B48FD3',
-    VERDE: '#BCDD83', AMARELO: '#FFC266', VERMELHO: '#F286AF', dom: '#EC357D',
-    up: '#5F8A12', down: '#D0256A', selbg: '#FFF4E3', selln: '#FFD9A0',
-    pill: { VERDE: ['#EEF7DC', '#5F8A12'], AMARELO: ['#FFF1DC', '#B36800'], VERMELHO: ['#FDE6EF', '#C41A60'] },
-  };
-  const FONTE = "'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
-
-  function dadosCompartilhar() {
-    const all = [...periodos().values()].sort((a, b) => a.ordem.localeCompare(b.ordem));
-    const dias = all.filter(r => r.tipo === 'DIA');
-    if (!dias.length) return null;
-    const items = dias.slice(-7);
-    const cur = dias[dias.length - 1], prev = dias.length > 1 ? dias[dias.length - 2] : null;
-    const wd = r => { const [y, m, d] = r.inicio.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)).getUTCDay(); };
-    const dPP = prev && cur.ns != null && prev.ns != null ? difPP(cur.ns, prev.ns) : null;
-    return { items, cur, prev, dPP, wd, meta: metaDe(cur), dataRef: snaps[0] && snaps[0].dataRef };
-  }
-  const ddmm = r => r.inicio.slice(8, 10) + '/' + r.inicio.slice(5, 7);
-  const pct1 = v => p1(v) + '%';
-  const ppTxt = v => (v === 0 ? '' : v > 0 ? '▲ ' : '▼ ') + Math.abs(v).toFixed(1).replace('.', ',') + ' p.p.';
-
-  // Mensagem no formato sugerido pela gerência, ampliado com dia, semana e mês (mais recente primeiro).
-  // Número = chamadas recebidas (VOLUME) do período, total, sem média. Atendidas não são exibidas
-  // (parte das chamadas vai para a parceira e conta como abandonada). NS em negrito. * = parcial.
-  const MES_ABR = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
-  const MES_EXT = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
-  const Cap = t => t.charAt(0).toUpperCase() + t.slice(1);
-  function rotuloMsg(r) {
-    const ast = r.completo ? '' : '*';
-    const [, m, d] = r.inicio.split('-').map(Number);
-    if (r.tipo === 'MES') return Cap(MES_ABR[m - 1]) + ast;
-    if (r.tipo === 'DIA') return `${String(d).padStart(2, '0')}/${MES_ABR[m - 1]}`;
-    const [, m2, d2] = r.fim.split('-').map(Number);       // semana: 24-30/ago, 31-06/set
-    return `${String(d).padStart(2, '0')}-${String(d2).padStart(2, '0')}/${MES_ABR[m2 - 1]}${ast}`;
-  }
-  // " · com manobra" no título da mensagem quando os NS dela já levam a manobra (C.O. e B2C)
-  const sufixoManobra = () => [...periodos().values()].some(r => r.man) ? ' · com manobra' : '';
-  // conteúdo da mensagem, independente do formato (WhatsApp / Teams)
-  function conteudoMsg() {
-    const all = [...periodos().values()].sort((a, b) => a.ordem.localeCompare(b.ordem));
-    const por = t => all.filter(r => r.tipo === t && r.ns != null);
-    const meses = por('MES').slice(-LIMITE.MES), semanas = por('SEMANA').slice(-LIMITE.SEMANA), dias = por('DIA').slice(-LIMITE.DIA);
-    const linha = r => ({ lab: rotuloMsg(r), num: fmtInt(r.volume), ns: pct1(r.ns), status: r.status });
-    // ordem: Diário, Semanal, Mensal; em cada bloco, do mais recente (topo) para o mais antigo
-    const rec = lista => [...lista].reverse();
-    const blocos = [];
-    if (dias.length) {
-      const ms = [...new Set(rec(dias).map(r => +r.inicio.slice(5, 7)))].map(m => MES_EXT[m - 1]);
-      blocos.push({ titulo: `Diário – ${ms.join('/')}`, col: 'Dia', linhas: rec(dias).map(linha) });
-    }
-    if (semanas.length) blocos.push({ titulo: 'Semanal', col: 'Semana', linhas: rec(semanas).map(linha) });
-    if (meses.length) blocos.push({ titulo: 'Mensal', col: 'Mês', linhas: rec(meses).map(linha) });
-    return { blocos, parcial: [...meses, ...semanas].some(r => !r.completo) };
-  }
-  function textoCompartilhar() {
-    const c = conteudoMsg();
-    const L = [`📊 *Chamadas recebidas x NS (${corteAtual()} min) · ${nomeSeg(segAtual())}${sufixoManobra()}*`];
-    for (const b of c.blocos) {
-      const lw = Math.max(...b.linhas.map(x => x.lab.length)), nw = Math.max(...b.linhas.map(x => x.num.length));
-      L.push('', `*${b.titulo}*`, ...b.linhas.map(x => `▫️ ${x.lab.padEnd(lw)} → ${x.num.padStart(nw)} | *${x.ns}*`));
-    }
-    if (c.parcial) L.push('', '* _parcial_');
-    L.push('', 'Fonte: ' + APP_URL);   // uma linha só: evita o "Ler mais" do WhatsApp esconder o link
-    return L.join('\n');
-  }
-  // Teams: HTML com uma tabela por bloco (o Teams cola tabelas como tabelas, com negrito e link)
-  const COR_TEAMS = { VERDE: '#5F8A12', AMARELO: '#B36800', VERMELHO: '#C41A60' };
-  function htmlTeams() {
-    const c = conteudoMsg();
-    const th = 'style="text-align:left;padding:4px 12px 4px 0;border-bottom:1px solid #D5BFE7;color:#642A90"';
-    const thR = 'style="text-align:right;padding:4px 12px 4px 0;border-bottom:1px solid #D5BFE7;color:#642A90"';
-    const td = 'style="padding:3px 12px 3px 0"', tdR = 'style="text-align:right;padding:3px 12px 3px 0"';
-    let h = '<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px">';
-    h += `<p>📊 <b>Chamadas recebidas x NS (${corteAtual()} min) · ${esc(nomeSeg(segAtual()))}${sufixoManobra()}</b></p>`;
-    for (const b of c.blocos) {
-      h += `<p><b>${esc(b.titulo)}</b></p><table style="border-collapse:collapse"><thead><tr><th ${th}>${esc(b.col)}</th><th ${thR}>Chamadas recebidas</th><th ${thR}>NS ${corteAtual()} min</th></tr></thead><tbody>`;
-      for (const x of b.linhas) h += `<tr><td ${td}>${esc(x.lab)}</td><td ${tdR}>${esc(x.num)}</td><td ${tdR}><b style="color:${COR_TEAMS[x.status] || '#1F1530'}">${esc(x.ns)}</b></td></tr>`;
-      h += '</tbody></table>';
-    }
-    if (c.parcial) h += '<p>* <i>parcial</i></p>';
-    h += `<p>Fonte: <a href="${APP_URL}">${APP_URL}</a></p></div>`;
-    return h;
-  }
-  // versão em texto simples (para quem colar onde não há formatação)
-  function textoSimples() {
-    const c = conteudoMsg();
-    const L = [`📊 Chamadas recebidas x NS (${corteAtual()} min) · ${nomeSeg(segAtual())}${sufixoManobra()}`];
-    for (const b of c.blocos) {
-      const lw = Math.max(...b.linhas.map(x => x.lab.length)), nw = Math.max(...b.linhas.map(x => x.num.length));
-      L.push('', b.titulo, ...b.linhas.map(x => `▫️ ${x.lab.padEnd(lw)} → ${x.num.padStart(nw)} | ${x.ns}`));
-    }
-    if (c.parcial) L.push('', '* parcial');
-    L.push('', 'Fonte: ' + APP_URL);
-    return L.join('\n');
+  async function pngDe({ svg, w, h }) {
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    try {
+      const img = new Image();
+      await new Promise((ok, erro) => { img.onload = ok; img.onerror = erro; img.src = url; });
+      const cv = document.createElement('canvas'); cv.width = w * 2; cv.height = h * 2;
+      const cx = cv.getContext('2d'); cx.scale(2, 2); cx.drawImage(img, 0, 0, w, h);
+      return await new Promise(r => cv.toBlob(r, 'image/png'));
+    } finally { URL.revokeObjectURL(url); }
   }
   // copia com formatação (HTML) + texto simples; cai para execCommand se o navegador não suportar
   async function copiarFormatado(html, plain) {
@@ -1375,150 +992,64 @@
         return true;
       }
     } catch (e) { /* tenta o método antigo */ }
-    const div = document.createElement('div');
-    div.contentEditable = 'true'; div.innerHTML = html;
-    div.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
-    document.body.appendChild(div);
-    const rg = document.createRange(); rg.selectNodeContents(div);
-    const sl = getSelection(); sl.removeAllRanges(); sl.addRange(rg);
+    const div = document.createElement('div'); div.contentEditable = 'true'; div.innerHTML = html;
+    div.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0'; document.body.appendChild(div);
+    const rg = document.createRange(); rg.selectNodeContents(div); const sl = getSelection(); sl.removeAllRanges(); sl.addRange(rg);
     let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
-    sl.removeAllRanges(); div.remove();
-    return ok;
+    sl.removeAllRanges(); div.remove(); return ok;
   }
-
-  function svgCompartilhar(d) {
-    const { W, H } = IMG, c = d.cur, e = esc;
-    const T = (x, y, s, txt, o = {}) => `<text x="${x}" y="${y}" font-size="${s}" font-family="${FONTE}" font-weight="${o.w || 400}" fill="${o.f || PAL.ink}" text-anchor="${o.a || 'start'}"${o.halo ? ` paint-order="stroke" stroke="${PAL.card}" stroke-width="6" stroke-linejoin="round"` : ''}${o.op ? ` opacity="${o.op}"` : ''}>${e(txt)}</text>`;
-    const pc = PAL.pill[c.status] || [PAL.line, PAL.ink2];
-    const stT = stNome(c.status), pillW = 28 + stT.length * 15.5;
-    const dCor = d.dPP == null || d.dPP === 0 ? PAL.ink2 : d.dPP > 0 ? PAL.up : PAL.down;
-    // ---- gráfico ----
-    const it = d.items, CX0 = 120, CX1 = 1000, CY0 = 720, CY1 = 1060;
-    const lo = Math.max(0, Math.floor((Math.min(...it.map(r => r.ns ?? 0), ...it.map(metaDe)) - 0.05) * 10) / 10), hi = 1;
-    const y = v => CY1 - (v - lo) / (hi - lo) * (CY1 - CY0);
-    const bw = (CX1 - CX0) / it.length, w = Math.max(20, Math.min(64, bw * 0.56)), r = 8;
-    let g = '';
-    for (let v = lo; v <= hi + 1e-9; v += 0.1) g += `<line x1="${CX0}" x2="${CX1}" y1="${y(v)}" y2="${y(v)}" stroke="${PAL.line}" stroke-width="2"/>` + T(CX0 - 14, y(v) + 8, 24, String(Math.round(v * 100)), { f: PAL.ink3, a: 'end' });
-    const iUlt = it.length - 1;
-    const band = `<rect x="${CX0 + iUlt * bw + 4}" y="${CY0 - 46}" width="${bw - 8}" height="${CY1 - CY0 + 136}" rx="14" fill="${PAL.selbg}" stroke="${PAL.selln}" stroke-width="2"/>`;
-    const bars = it.map((x, i) => {
-      const bx = CX0 + i * bw + (bw - w) / 2, yt = y(x.ns ?? lo), rr = Math.min(r, w / 2, CY1 - yt);
-      return CY1 - yt <= 0 ? '' : `<path d="M${bx},${CY1} V${yt + rr} A${rr},${rr} 0 0 1 ${bx + rr},${yt} H${bx + w - rr} A${rr},${rr} 0 0 1 ${bx + w},${yt + rr} V${CY1} Z" fill="${PAL[x.status] || PAL.ink3}"/>`;
-    }).join('');
-    const vals = it.map((x, i) => x.ns == null ? '' : T(CX0 + i * bw + bw / 2, y(x.ns) - 14, 30, p1(x.ns), { w: 800, a: 'middle', halo: true }));
-    const meta = linhaMeta(it, CX0, bw, y, PAL.ink2, '12 9', 3);
-    const xl = it.map((x, i) => {
-      const cx = CX0 + i * bw + bw / 2, dom = d.wd(x) === 0;
-      return T(cx, CY1 + 44, 30, String(+x.inicio.slice(8, 10)), { w: 700, a: 'middle', f: dom ? PAL.dom : PAL.ink2 }) +
-        T(cx, CY1 + 80, 23, ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'][d.wd(x)], { w: dom ? 700 : 400, a: 'middle', f: dom ? PAL.dom : PAL.ink3 });
-    }).join('');
-    const legItem = (x, cor, txt) => `<rect x="${x}" y="1173" width="22" height="22" rx="5" fill="${cor}"/>` + T(x + 32, 1192, 25, txt, { f: PAL.ink2 });
-    const leg = legItem(96, PAL.VERDE, 'Meta atingida') + legItem(330, PAL.AMARELO, 'Em atenção') + legItem(540, PAL.VERMELHO, 'Crítico') +
-      `<line x1="700" x2="746" y1="1184" y2="1184" stroke="${PAL.ink2}" stroke-width="3" stroke-dasharray="10 7"/>` + T(758, 1192, 25, `meta ${fmtMeta(d.meta)}`, { f: PAL.ink2 });
-    const agora = new Date();
-    const gerado = `Gerado em ${agora.toLocaleDateString('pt-BR')} às ${agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
-  <defs><linearGradient id="hd" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${PAL.p800}"/><stop offset=".6" stop-color="${PAL.p700}"/><stop offset="1" stop-color="${PAL.p500}"/></linearGradient></defs>
-  <rect width="${W}" height="${H}" fill="${PAL.bg}"/>
-  <rect width="${W}" height="200" fill="url(#hd)"/>
-  ${T(60, 92, 52, `NS ${corteAtual()} min · ${nomeSeg(segAtual())} Suporte`, { w: 800, f: '#FFFFFF' })}
-  ${T(60, 146, 29, `Nível de serviço diário · dados até ${fmtData(d.dataRef || c.inicio)}`, { f: '#FFFFFF', op: .88 })}
-  <rect x="48" y="236" width="984" height="300" rx="28" fill="${PAL.card}" stroke="${PAL.line}" stroke-width="2"/>
-  ${T(92, 300, 30, `Último dia · ${P.rotulo(c)} · ${['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'][d.wd(c)]}`, { f: PAL.ink2 })}
-  ${T(88, 418, 112, pct1(c.ns), { w: 800 })}
-  <rect x="92" y="446" width="${pillW}" height="52" rx="26" fill="${pc[0]}"/>
-  ${T(92 + pillW / 2, 481, 27, stT, { w: 700, f: pc[1], a: 'middle' })}
-  ${T(92 + pillW + 22, 481, 26, `meta ${fmtMeta(d.meta)}`, { f: PAL.ink3 })}
-  <line x1="600" x2="600" y1="276" y2="496" stroke="${PAL.line}" stroke-width="2"/>
-  ${T(640, 300, 30, d.prev ? `vs ${P.rotulo(d.prev)}` : 'vs dia anterior', { f: PAL.ink2 })}
-  ${T(636, 384, 66, d.dPP == null ? '—' : ppTxt(d.dPP), { w: 800, f: dCor })}
-  ${T(640, 430, 27, d.prev ? `NS ${pct1(d.prev.ns)}` : '', { f: PAL.ink3 })}
-  ${T(640, 481, 27, `${fmtInt(c.volume)} chamadas recebidas`, { f: PAL.ink2 })}
-  <rect x="48" y="572" width="984" height="652" rx="28" fill="${PAL.card}" stroke="${PAL.line}" stroke-width="2"/>
-  ${T(92, 636, 32, `NS por dia · últimos ${it.length} dias`, { w: 800, f: PAL.p700 })}
-  ${band}${g}${bars}${meta}${vals.join('')}${xl}${leg}
-  <text x="60" y="1280" font-size="28" font-family="${FONTE}" fill="${PAL.ink2}">Painel completo: <tspan font-weight="700" fill="${PAL.p700}">${e(APP_URL.replace(/^https:\/\//, '').replace(/\/$/, ''))}</tspan></text>
-  ${T(60, 1318, 22, gerado, { f: PAL.ink3 })}
-</svg>`;
-  }
-
-  async function pngDeSvg(svg) {
-    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
-    try {
-      const img = new Image(); img.src = url; await img.decode();
-      const cv = document.createElement('canvas'); cv.width = IMG.W; cv.height = IMG.H;
-      const ctx = cv.getContext('2d'); ctx.fillStyle = PAL.bg; ctx.fillRect(0, 0, IMG.W, IMG.H); ctx.drawImage(img, 0, 0);
-      return await new Promise((res, rej) => cv.toBlob(b => b ? res(b) : rej(new Error('Falha ao gerar a imagem')), 'image/png'));
-    } finally { URL.revokeObjectURL(url); }
-  }
-
+  async function copiarTexto(t) { try { await navigator.clipboard.writeText(t); return true; } catch (e) { return copiarFormatado(escP(t).replace(/\n/g, '<br>'), t); } }
+  const nomeArquivo = modo => modo === 'resumo' ? `nivel-de-servico-${segGuardado(pagina()).toLowerCase()}-resumo-${ultimoDoArquivo()}.png` : `nivel-de-servico-${segGuardado(pagina()).toLowerCase()}-${S.per.toLowerCase()}-${SER[S.sel].ini}.png`;
   async function abrirCompartilhar() {
-    const d = dadosCompartilhar();
-    if (!d) { toast('Ainda não há dados diários para compartilhar.'); return; }
-    const bg = document.createElement('div'); bg.className = 'sheet-bg';
-    bg.innerHTML = `<div class="sheet"><h3>Compartilhar</h3>
-      <div class="small muted" style="margin-bottom:8px">Confira a imagem e a mensagem antes de enviar.</div>
-      <div id="shPrev" class="shprev"><div class="small muted" style="padding:40px 0;text-align:center">Gerando a imagem…</div></div>
-      <div class="row" style="margin-bottom:12px"><button class="btn sec" id="shBaixar" disabled>Baixar imagem</button><button class="btn sec" id="shCopImg" disabled>Copiar imagem</button></div>
+    if ($('#shBg') || !PN || !SER.length) return;
+    let modo = 'tela';
+    const bg = document.createElement('div'); bg.className = 'sheet-bg'; bg.id = 'shBg';
+    bg.innerHTML = `<div class="sheet shr" role="dialog" aria-modal="true" aria-label="Compartilhar"><div class="shtop"><h3>Compartilhar · ${escP(NOME_PG(pagina()))}</h3><button class="shx" id="shFechar">✕ Fechar</button></div>
+      <div class="seg shmodo" role="tablist" aria-label="O que compartilhar"><button role="tab" data-m="tela" class="on">O que está na tela</button><button role="tab" data-m="resumo">Resumo completo</button></div>
+      <div class="hint" id="shHint" style="margin:0 0 8px"></div>
+      <div class="shprev" id="shPrev"></div>
+      <div class="shrow"><button class="btn sec" id="shBaixar" disabled>Baixar imagem</button><button class="btn sec" id="shCopImg" disabled>Copiar imagem</button></div>
       <div class="seg shtabs" role="tablist"><button role="tab" data-t="wa" class="on">WhatsApp</button><button role="tab" data-t="teams">Teams</button></div>
-      <div id="tabWa">
-        <pre class="shmsg" id="shMsg"></pre>
-        <button class="btn" id="shEnviar" disabled>Enviar pelo WhatsApp</button>
-        <button class="btn sec" id="shCopiar" style="margin-top:10px">Copiar texto do WhatsApp</button>
-      </div>
-      <div id="tabTeams" hidden>
-        <div class="shteams" id="shTeams"></div>
-        <button class="btn" id="shTeamsCop">Copiar para o Teams</button>
-        <div class="small muted" style="margin-top:8px">Copia a mensagem com negrito, tabelas e link. No Teams, cole (Ctrl+V) na conversa ou no canal; para a imagem, use <b>Copiar imagem</b> e cole também, ou anexe a imagem baixada.</div>
-      </div>
-      <button class="btn sec" id="shFechar" style="margin-top:12px">Fechar</button></div>`;
+      <div id="tabWa"><pre class="shmsg" id="shMsg"></pre><button class="btn" id="shEnviar">Enviar pelo WhatsApp</button><button class="btn sec" id="shCopiar">Copiar texto do WhatsApp</button></div>
+      <div id="tabTeams" hidden><div class="shteams" id="shTeams"></div><button class="btn" id="shTeamsCop">Copiar para o Teams</button>
+        <div class="hint">Copia com negrito, tabelas e link. No Teams, cole (Ctrl+V) na conversa ou no canal; para a imagem, use <b>Copiar imagem</b>.</div></div></div>`;
     document.body.appendChild(bg);
     const q = sel => bg.querySelector(sel);
-    const texto = textoCompartilhar(), html = htmlTeams(), simples = textoSimples();
-    q('#shMsg').textContent = texto;
-    q('#shTeams').innerHTML = html;
+    let urlPrev = null, blob = null, geracao = 0;
+    const esc2 = e => { if (e.key === 'Escape') fechar(); };
+    const fechar = () => { bg.remove(); if (urlPrev) URL.revokeObjectURL(urlPrev); document.removeEventListener('keydown', esc2); };
+    document.addEventListener('keydown', esc2);
+    bg.addEventListener('click', e => { if (e.target === bg) fechar(); });
+    q('#shFechar').onclick = fechar;
     bg.querySelectorAll('.shtabs button').forEach(b => b.onclick = () => {
       bg.querySelectorAll('.shtabs button').forEach(x => x.classList.toggle('on', x === b));
       q('#tabWa').hidden = b.dataset.t !== 'wa'; q('#tabTeams').hidden = b.dataset.t !== 'teams';
     });
-    let urlPrev = null, file = null, blob = null;
-    const fechar = () => { bg.remove(); if (urlPrev) URL.revokeObjectURL(urlPrev); };
-    bg.addEventListener('click', e => { if (e.target === bg) fechar(); });
-    q('#shFechar').onclick = fechar;
-    q('#shCopiar').onclick = async () => { try { await navigator.clipboard.writeText(texto); toast('Texto do WhatsApp copiado'); } catch (e) { toast('Não consegui copiar — selecione o texto e copie.'); } };
-    q('#shTeamsCop').onclick = async () => {
-      const ok = await copiarFormatado(html, simples);
-      toast(ok ? 'Copiado ✓ Agora cole no Teams (Ctrl+V)' : 'Não consegui copiar — selecione a tabela e copie.', 4000);
-    };
-    const nome = `ns-diario-${segAtual().toLowerCase()}-${d.cur.inicio}.png`;
-    try {
-      blob = await pngDeSvg(svgCompartilhar(d));   // gera antes do toque em Enviar (o celular exige o toque "fresco" para compartilhar)
-      file = new File([blob], nome, { type: 'image/png' });
-      urlPrev = URL.createObjectURL(blob);
-      q('#shPrev').innerHTML = `<img src="${urlPrev}" alt="Imagem do NS por dia" id="shImg">`;
-      q('#shEnviar').disabled = false; q('#shBaixar').disabled = false; q('#shCopImg').disabled = false;
-    } catch (err) {
-      q('#shPrev').innerHTML = `<div class="banner bad">Não consegui gerar a imagem: ${esc(err.message)}</div>`;
-      return;
+    q('#shEnviar').onclick = () => window.open('https://wa.me/?text=' + encodeURIComponent(msgWhats(modo)), '_blank', 'noopener');
+    q('#shCopiar').onclick = async () => toast(await copiarTexto(msgWhats(modo)) ? 'Texto copiado.' : 'Não deu para copiar neste navegador.');
+    q('#shTeamsCop').onclick = async () => toast(await copiarFormatado(msgTeams(modo), msgSimples(modo)) ? 'Copiado: cole no Teams.' : 'Não deu para copiar neste navegador.');
+    q('#shBaixar').onclick = () => { if (!urlPrev) return; const a = document.createElement('a'); a.href = urlPrev; a.download = nomeArquivo(modo); document.body.appendChild(a); a.click(); a.remove(); };
+    q('#shCopImg').onclick = async () => { try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('Imagem copiada.'); } catch (e) { toast('Este navegador não deixa copiar imagem: use Baixar imagem.'); } };
+    async function atualiza() {
+      const g = ++geracao;
+      bg.querySelectorAll('.shmodo button').forEach(x => x.classList.toggle('on', x.dataset.m === modo));
+      q('#shHint').innerHTML = modo === 'resumo'
+        ? `Resumo completo de <b>${escP(NOME_PG(pagina()))}</b>: Dia, Semana e Mês numa mensagem só; a imagem são os últimos 7 dias. Confira antes de enviar.`
+        : `Vai exatamente o que está na tela: <b>${escP(rotulo(SER[S.sel], S.per))}</b> · ${PN.NOME_PER[S.per]}${S.per === 'DIA' && S.wd >= 0 ? ' · só ' + WDP[S.wd] : ''}. Confira antes de enviar.`;
+      q('#shMsg').textContent = msgWhats(modo); q('#shTeams').innerHTML = msgTeams(modo);
+      q('#shPrev').innerHTML = '<div class="hint" style="padding:40px 0;text-align:center">Gerando a imagem…</div>';
+      q('#shBaixar').disabled = true; q('#shCopImg').disabled = true;
+      try {
+        const b = await pngDe(imagemCompartilhar(modo));
+        if (!bg.isConnected || g !== geracao) return;
+        if (urlPrev) URL.revokeObjectURL(urlPrev);
+        blob = b; urlPrev = URL.createObjectURL(blob);
+        q('#shPrev').innerHTML = `<img id="shImg" src="${urlPrev}" alt="Imagem do painel para compartilhar">`;
+        q('#shBaixar').disabled = false; q('#shCopImg').disabled = false;
+      } catch (e) { if (g === geracao) q('#shPrev').innerHTML = '<div class="hint" style="padding:20px 0;text-align:center">Não deu para gerar a imagem neste navegador. A mensagem continua disponível.</div>'; }
     }
-    const baixar = () => { const a = document.createElement('a'); a.href = urlPrev; a.download = nome; document.body.appendChild(a); a.click(); a.remove(); };
-    q('#shBaixar').onclick = baixar;
-    q('#shCopImg').onclick = async () => {
-      try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('Imagem copiada ✓ Cole na conversa (Ctrl+V)'); }
-      catch (e) { toast('Este navegador não copia imagem — use Baixar imagem.'); }
-    };
-    q('#shEnviar').onclick = async () => {
-      // copia a mensagem também: alguns celulares (iPhone) mandam a imagem sem o texto — aí é só colar
-      if (navigator.clipboard) navigator.clipboard.writeText(texto).catch(() => {});
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        try { await navigator.share({ files: [file], text: texto }); return; }
-        catch (err) { if (err && err.name === 'AbortError') return; }
-      }
-      // sem compartilhamento de arquivo (ex.: computador): baixa a imagem e abre o WhatsApp com a mensagem
-      baixar();
-      window.open('https://wa.me/?text=' + encodeURIComponent(texto), '_blank', 'noopener');
-      toast('Imagem baixada — anexe-a na conversa do WhatsApp que abriu.', 4500);
-    };
+    bg.querySelectorAll('.shmodo button').forEach(b => b.onclick = () => { if (modo !== b.dataset.m) { modo = b.dataset.m; atualiza(); } });
+    await atualiza();
   }
 
   // ---------------- Histórico ----------------
@@ -1615,7 +1146,7 @@
         manobraNsDoMapi(d.manobra_ns);
         mapiInfo = { origem: d.origem || '' };
       }
-      sel = null; render();
+      S.sel = null; S.fim = null; render();
     });
     render();
     window.parent.postMessage({ tipo: 'co-painel:pronto', versao: APP_VERSION }, '*');
@@ -1629,8 +1160,11 @@
     buscarPublicado(false);
   })();
   if (!MODO_MAPI && 'serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
-  if (MODO_MAPI && $('#bHub')) $('#bHub').hidden = true;   // dentro do MAPI não há HUB para onde voltar
+  if (MODO_MAPI) { if ($('#bHub')) $('#bHub').hidden = true; if ($('#bHub2')) $('#bHub2').hidden = true; }   // dentro do MAPI não há HUB para onde voltar
   $('#bShare').addEventListener('click', abrirCompartilhar);
-  $('#bSeg').addEventListener('click', abrirMenuSeg);
-  window.__ns = { version: APP_VERSION, state: () => ({ snaps, preview, view, modo, pubStatus, logado: !!cred, segmento: segAtual(), segmentos: segmentosDisp(), corte: corteAtual(), bases: basesInfo ? { segmentos: Object.keys(basesInfo.segmentos), atencao: basesAtencao() } : null, frentes: frentesInfo ? { dias: frentesInfo.dias.length, ate: frentesInfo.ate, visivel: !!document.querySelector('.card.frentes') } : null, sistemas: { carregado: !!sisDados, itens: sisDados ? sisDados.itens.length : 0, hash: sisHash, aviso: sisAviso, modulo: !!SIS } }), reload, buscarPublicado, share: { dados: dadosCompartilhar, texto: () => textoCompartilhar(), teams: () => htmlTeams(), simples: () => textoSimples(), svg: () => svgCompartilhar(dadosCompartilhar()), png: async () => { const b = await pngDeSvg(svgCompartilhar(dadosCompartilhar())); return { size: b.size, type: b.type, url: await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); }) }; } } };
+  window.__ns = { version: APP_VERSION, state: () => ({ view, pubStatus, logado: !!cred, pagina: pagina(), segmento: segDaPag(pagina()), S: { ...S }, janela: { ...jan }, corte: corteSeg(pagina()), n: SER.length,
+    periodo: SER[S.sel] ? { ini: SER[S.sel].ini, ns: SER[S.sel].ns, volume: SER[S.sel].val.v } : null, limpar: $('#bLimpar') ? !$('#bLimpar').disabled : null,
+    disponivel: dispo(), bases: basesInfo ? { segmentos: Object.keys(basesInfo.segmentos) } : null, frentes: frentesInfo ? { dias: frentesInfo.dias.length, ate: frentesInfo.ate } : null,
+    sistemas: { carregado: !!sisDados, itens: sisDados ? sisDados.itens.length : 0, aviso: sisAviso, modulo: !!SIS } }),
+    serie: () => SER, reload, buscarPublicado, share: { abrir: abrirCompartilhar, texto: m => msgWhats(m || 'tela'), teams: m => msgTeams(m || 'tela'), imagem: m => imagemCompartilhar(m || 'tela'), png: async m => { const b = await pngDe(imagemCompartilhar(m || 'tela')); return { size: b.size, type: b.type }; } } };
 })();
