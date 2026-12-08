@@ -32,6 +32,18 @@ número da versão (o mesmo teste confere). A tela nova está em `painel.js` (co
    nele para quem tem o app `ns-painel` no perfil.
 3. Colocar os testadores nesse perfil. Quem não está nele não vê o card do HML.
 
+## Abrir dentro do MAPI (menu "HUB de Apps"), sem novo login
+O HML tem o modo `?mapi` igual ao de produção (mesmas mensagens `co-painel:*`). No MAPI, o provedor `ns-painel-hml` (`hub_embed.py`) entrega os mesmos dados
+do Nível de Serviço e o app abre num quadro na mesma tela, com a matrícula já logada. Só aparece para quem tem o card HML no perfil; o MAPI precisa estar
+numa versão com esse provedor (reiniciar depois do merge no `mapi5`).
+
+## Calendário e quem compartilhou
+- O rótulo do período (ex.: "seg, 7/dez") abre um **calendário**: só os dias (ou semanas, ou meses) que têm dados ficam clicáveis, e não dá para navegar
+  além do primeiro e do último dia do arquivo. Em "Só segundas", só as segundas.
+- Na folha de compartilhar, a imagem leva **foto e nome** de quem compartilha, se a pessoa escolheu a foto no avatar do HUB (`co-perfil`, só neste aparelho; o app só usa
+  se a matrícula for a de quem está logado). A caixa "Incluir meu nome e foto na imagem" deixa tirar.
+- O eixo do NS começa em 60%, mas desce de 10 em 10 pontos quando algum NS (ou a meta) chega a menos de 5 pontos dele, para a barra nunca parecer zero.
+
 ## Como virar produção (depois do OK do Fabio)
 
 1. Copiar `hml/ns/{index.html,app.js,painel.js,painel.css,cripto.js,sw.js,manifest.webmanifest}` para a raiz, e os módulos

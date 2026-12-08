@@ -590,7 +590,7 @@
   // aqui ficam os dados (rowsAtual + módulos), o estado, o HTML dos cards e os eventos. Os números vêm das mesmas linhas de antes: nada é recalculado.
   const PN = window.NSPainel && window.NSPainel.VERSAO === APP_VERSION ? window.NSPainel : null;
   const { fmt, pct, pct0, esc: escP, sta, staTxt, rotulo, rotuloCurto, subRotulo, vsRotulo, ddmm, ddmmaa, WDP, WD, IC, varVol, varQtd, varVolC, varPP, vMiniVol, vMiniPP, COR, ROXO, ROXO_CLARO, LARANJA } = PN || {};
-  const S = { tab: 'B2C', fr: 'TOTAL', per: 'DIA', wd: -1, sel: null, fim: null, todos: false, menu: false, basesAberto: false, alvo: null, shModo: 'tela' };
+  const S = { tab: 'B2C', fr: 'TOTAL', per: 'DIA', wd: -1, sel: null, fim: null, todos: false, menu: false, basesAberto: false, alvo: null, shModo: 'tela', cal: null };
   let SER = [];                       // série atual (períodos do segmento, tipo e filtro abertos): vistas de painel.js
   let jan = { sel: 0, fim: 0, ini: 0, k: 0 };
 
@@ -688,6 +688,41 @@
     </div>`;
   }
 
+  // ---- calendário do seletor de datas: só os dias (ou semanas, ou meses) que têm dados ficam clicáveis ----
+  function mapaCal() {                                   // 'AAAA-MM-DD' (dia, semana) ou 'AAAA-MM' (mês) -> índice na série
+    const mapa = new Map(), lim = ultimoDoArquivo();
+    SER.forEach((p, i) => {
+      if (S.per === 'DIA') mapa.set(p.ini, i);
+      else if (S.per === 'SEMANA') { for (let t = Date.parse(p.ini + 'T00:00:00Z'); t <= Date.parse(p.fim + 'T00:00:00Z'); t += 864e5) { const d = new Date(t).toISOString().slice(0, 10); if (!lim || d <= lim) mapa.set(d, i); } }
+      else mapa.set(p.ini.slice(0, 7), i);
+    });
+    return mapa;
+  }
+  function abrirCal() { const i = SER[S.sel].ini; return { a: +i.slice(0, 4), m: +i.slice(5, 7) - 1 }; }
+  function calendario() {
+    if (!S.cal) return '';
+    const mapa = mapaCal(), ch = [...mapa.keys()].sort();
+    if (!ch.length) return '';
+    const a0 = +ch[0].slice(0, 4), m0 = +ch[0].slice(5, 7) - 1, a1 = +ch[ch.length - 1].slice(0, 4), m1 = +ch[ch.length - 1].slice(5, 7) - 1;
+    const { a, m } = S.cal, fim = ch[ch.length - 1], ini = ch[0];
+    const cab = (txt, antes, depois) => `<div class="cal-cab"><button type="button" data-calnav="-1" aria-label="${S.per === 'MES' ? 'ano' : 'mês'} anterior" ${antes ? '' : 'disabled'}>${IC.l}</button><b>${txt}</b><button type="button" data-calnav="1" aria-label="${S.per === 'MES' ? 'próximo ano' : 'próximo mês'}" ${depois ? '' : 'disabled'}>${IC.r}</button></div>`;
+    let corpo;
+    if (S.per === 'MES') {
+      corpo = cab(String(a), a > a0, a < a1) + `<div class="cal-meses">${PN.MES.map((nm, k) => { const key = `${a}-${String(k + 1).padStart(2, '0')}`, i = mapa.get(key); return `<button type="button" ${i != null ? `data-cal="${i}"` : 'disabled'} class="${i === S.sel ? 'sel' : ''}" aria-pressed="${i === S.sel}">${nm}</button>`; }).join('')}</div>`;
+    } else {
+      const ate = (new Date(Date.UTC(a, m + 1, 0))).getUTCDate(), dow = (new Date(Date.UTC(a, m, 1)).getUTCDay() + 6) % 7, cel = [];
+      for (let k = 0; k < dow; k++) cel.push('<span></span>');
+      for (let dia = 1; dia <= ate; dia++) {
+        const iso = `${a}-${String(m + 1).padStart(2, '0')}-${String(dia).padStart(2, '0')}`, i = mapa.get(iso), sel = i === S.sel;
+        cel.push(`<button type="button" ${i != null ? `data-cal="${i}"` : 'disabled'} class="${sel ? 'sel' : ''}${sel && S.per === 'SEMANA' ? ' sem' : ''}${PN.wdDe(iso) === 0 ? ' dom' : ''}" aria-pressed="${sel}" aria-label="${dia} de ${PN.MESL[m]}">${dia}</button>`);
+      }
+      corpo = cab(`${PN.MESL[m][0].toUpperCase() + PN.MESL[m].slice(1)} ${a}`, a * 12 + m > a0 * 12 + m0, a * 12 + m < a1 * 12 + m1) +
+        `<div class="cal-sem">${['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'].map(x => `<span>${x}</span>`).join('')}</div><div class="cal-dias">${cel.join('')}</div>`;
+    }
+    const ddmmaaL = iso => S.per === 'MES' ? iso.slice(5, 7) + '/' + iso.slice(2, 4) : ddmmaa(iso);
+    return `<div class="cal" role="dialog" aria-label="Escolher ${PN.unid(S.per)}">${corpo}<div class="cal-nota">${S.per === 'SEMANA' ? 'Toque num dia para abrir a semana dele. ' : ''}Só ${S.per === 'MES' ? 'os meses' : S.per === 'SEMANA' ? 'as semanas' : 'os dias'} com dados (de ${ddmmaaL(ini)} a ${ddmmaaL(fim)}${S.wd >= 0 && S.per === 'DIA' ? ' · só ' + WDP[S.wd] : ''}).</div></div>`;
+  }
+
   // ---- card principal ----
   function tituloNs(pg, cur) {
     const C = corteSeg(pg);
@@ -707,7 +742,7 @@
   function cardNS() {
     const pg = pagina(), cur = SER[S.sel], prev = SER[S.sel - 1], ult = S.sel === SER.length - 1;
     const C = corteSeg(pg), M = cur.meta, ns = cur.ns;
-    const mk = (M - .6) / .4 * 100, fill = (Math.max(.6, Math.min(1, ns)) - .6) / .4 * 100, dist = PN.difPP(ns, M) / 100;
+    const lo = PN.baixoNs([ns], M), mk = (M - lo) / (1 - lo) * 100, fill = (Math.max(lo, Math.min(1, ns)) - lo) / (1 - lo) * 100, dist = PN.difPP(ns, M) / 100;   // piso 60%, ou mais baixo se o NS estiver perto dele
     const completos = cur.completo && prev && prev.completo;
     const kv = numerosDe(pg, cur, prev);
     const temParcial = SER.slice(jan.ini, jan.ini + jan.k).some(p => !p.completo);
@@ -721,12 +756,12 @@
       ${S.menu ? `<div class="menu" role="menu"><button role="menuitem" data-wd="-1" class="${S.wd < 0 ? 'on' : ''}">Todos os dias ${S.wd < 0 ? IC.ck : ''}</button><hr>${[1, 2, 3, 4, 5, 6, 0].map(w => `<button role="menuitem" data-wd="${w}" class="${S.wd === w ? 'on' : ''}" ${dc.has(w) ? '' : 'disabled'}>Só ${WDP[w]} ${S.wd === w ? IC.ck : ''}</button>`).join('')}</div>` : ''}</div>`;
     const vol = pg === 'MAN' ? (manRegra2() ? 'Manobras' : 'Solicitações') : 'Recebidas';
     return `<section class="card" id="cardNs">
-     <div class="ch"><div class="nav"><button class="a" data-act="prev" ${S.sel === 0 ? 'disabled' : ''} aria-label="${PN.unid(S.per)} anterior">${IC.l}</button><span class="d">${rotulo(cur, S.per)}<small>${subRotulo(cur, S.per, ult)}</small></span><button class="a" data-act="next" ${ult ? 'disabled' : ''} aria-label="próximo ${PN.unid(S.per)}">${IC.r}</button></div>${wdMenu}</div>
+     <div class="ch"><div class="nav"><button class="a" data-act="prev" ${S.sel === 0 ? 'disabled' : ''} aria-label="${PN.unid(S.per)} anterior">${IC.l}</button><button class="d" data-act="cal" aria-haspopup="dialog" aria-expanded="${!!S.cal}" aria-label="Escolher ${PN.unid(S.per)} no calendário">${rotulo(cur, S.per)} ${IC.dd}<small>${subRotulo(cur, S.per, ult)}</small></button><button class="a" data-act="next" ${ult ? 'disabled' : ''} aria-label="próximo ${PN.unid(S.per)}">${IC.r}</button></div>${wdMenu}${calendario()}</div>
      <div class="lbl">${tituloNs(pg, cur)}${tagTelP(pg, cur)}</div>
      <div class="hero"><div class="big num">${pct(ns)}</div><div style="padding-bottom:5px"><span class="pill ${sta(ns, M)}">${staTxt(ns, M)}</span></div></div>
      <div class="vs">${prev ? `${varPP(ns, prev.ns)} vs ${vsRotulo(prev, S.per)} · ` : ''}<b class="${dist >= 0 ? 'up' : 'dn'}">${PN.ppTxt(dist * 100)} ${dist >= 0 ? 'acima' : 'abaixo'} da meta</b></div>
      <div style="margin-top:10px"><div class="mtrack"><div class="mfill" style="width:${fill}%;background:${COR[sta(ns, M)]}"></div><div class="mmark" style="left:${mk}%"></div></div>
-     <div class="mleg"><span style="left:0">60%</span><span style="left:${mk}%;transform:translateX(-50%)">meta ${pct0(M)}</span><span style="right:0">100%</span></div></div>
+     <div class="mleg"><span style="left:0">${pct0(lo)}</span><span style="left:${mk}%;transform:translateX(-50%)">meta ${pct0(M)}</span><span style="right:0">100%</span></div></div>
      <div class="divi"><div class="lbl"><span>${vol} ${PN.porUnid(S.per, S.wd)}</span></div>${PN.chartVol(ctxG())}
        <div class="leg">${cores}${legLinha}${temParcial ? legParc : ''}</div></div>
      <div class="divi"><div class="lbl"><span>NS ${C} min ${PN.porUnid(S.per, S.wd)}</span></div>${PN.chartNS(ctxG())}
@@ -897,35 +932,38 @@
   function guardaSegmento() { if (!MODO_MAPI) try { localStorage.setItem('ns-segmento-hml', segGuardado(pagina())); } catch (e) {} }
   const dataAtual = () => SER[S.sel] && SER[S.sel].ini;
   function trocaPagina(tab, fr) {
-    S.alvo = dataAtual(); S.tab = tab; if (fr) S.fr = fr; S.menu = false; S.todos = false;
+    S.alvo = dataAtual(); S.tab = tab; if (fr) S.fr = fr; S.menu = false; S.cal = null; S.todos = false;
     if (SIS) SIS.fecharFolha();
     guardaSegmento(); renderPainel(true); window.scrollTo({ top: 0, behavior: 'smooth' });
   }
-  const mudaSel = d => { const n = S.sel + d; if (n < 0 || n >= SER.length) return; S.sel = n; S.menu = false; redesenhar(false); };
+  const mudaSel = d => { const n = S.sel + d; if (n < 0 || n >= SER.length) return; S.sel = n; S.menu = false; S.cal = null; redesenhar(false); };
 
   // ---- eventos ----
   document.addEventListener('click', e => {
     if (!document.body.classList.contains('pnv') || view !== 'painel' && !MODO_MAPI) return;
     if (e.target.closest('.sheet-bg')) return;
-    const b = e.target.closest('[data-tab],[data-fr],[data-per],[data-wd],[data-act],[data-i]');
-    if (!b) { if (S.menu) { S.menu = false; redesenhar(false); } return; }
+    const b = e.target.closest('[data-tab],[data-fr],[data-per],[data-wd],[data-act],[data-i],[data-cal],[data-calnav]');
+    if (!b) { if (e.target.closest('.cal')) return; if (S.menu || S.cal) { S.menu = false; S.cal = null; redesenhar(false); } return; }
     const d = b.dataset;
     if (b.disabled) return;
     if (d.tab) { if (S.tab !== d.tab) trocaPagina(d.tab, d.tab === 'B2C' ? S.fr : 'TOTAL'); return; }
     if (d.fr) { if (S.tab !== 'B2C' || S.fr !== d.fr) trocaPagina('B2C', d.fr); return; }
-    if (d.per) { if (S.per !== d.per) { S.per = d.per; S.wd = -1; S.menu = false; reinicia(); if (SIS) SIS.fecharFolha(); renderPainel(true); } return; }
-    if (d.wd != null) { const w = +d.wd; S.menu = false; if (w !== S.wd) { S.wd = w; reinicia(); renderPainel(true); } else redesenhar(false); return; }
-    if (d.i != null) { S.sel = +d.i; S.menu = false; redesenhar(false); return; }
-    if (d.act === 'menu') { S.menu = !S.menu; redesenhar(false); return; }
+    if (d.per) { if (S.per !== d.per) { S.per = d.per; S.wd = -1; S.menu = false; S.cal = null; reinicia(); if (SIS) SIS.fecharFolha(); renderPainel(true); } return; }
+    if (d.wd != null) { const w = +d.wd; S.menu = false; S.cal = null; if (w !== S.wd) { S.wd = w; reinicia(); renderPainel(true); } else redesenhar(false); return; }
+    if (d.cal != null) { S.sel = +d.cal; S.cal = null; S.menu = false; redesenhar(false); return; }
+    if (d.calnav) { const n = +d.calnav; if (S.per === 'MES') S.cal.a += n; else { const t = S.cal.a * 12 + S.cal.m + n; S.cal.a = Math.floor(t / 12); S.cal.m = t % 12; } redesenhar(false); return; }
+    if (d.i != null) { S.sel = +d.i; S.menu = false; S.cal = null; redesenhar(false); return; }
+    if (d.act === 'cal') { S.cal = S.cal ? null : abrirCal(); S.menu = false; redesenhar(false); return; }
+    if (d.act === 'menu') { S.menu = !S.menu; S.cal = null; redesenhar(false); return; }
     if (d.act === 'prev') { mudaSel(-1); return; }
     if (d.act === 'next') { mudaSel(1); return; }
-    if (d.act === 'limpar') { if (!naMaisRecente() || S.wd >= 0) { S.wd = -1; S.menu = false; reinicia(); renderPainel(true); window.scrollTo({ top: 0, behavior: 'smooth' }); toast('Voltou para a data mais recente.'); } return; }
+    if (d.act === 'limpar') { if (!naMaisRecente() || S.wd >= 0) { S.wd = -1; S.menu = false; S.cal = null; reinicia(); renderPainel(true); window.scrollTo({ top: 0, behavior: 'smooth' }); toast('Voltou para a data mais recente.'); } return; }
     if (d.act === 'bases') { S.basesAberto = !S.basesAberto; redesenhar(false); return; }
     if (d.act === 'todos') { S.todos = !S.todos; redesenhar(false); return; }
   });
   document.addEventListener('keydown', e => {
     if (!document.body.classList.contains('pnv') || document.querySelector('.sheet-bg')) return;
-    if (e.key === 'Escape' && S.menu) { S.menu = false; redesenhar(false); return; }
+    if (e.key === 'Escape' && (S.menu || S.cal)) { S.menu = false; S.cal = null; redesenhar(false); return; }
     if (e.target.closest('input,textarea')) return;
     if (e.key === 'ArrowLeft') mudaSel(-1);
     if (e.key === 'ArrowRight') mudaSel(1);
@@ -965,14 +1003,21 @@
   const msgWhats = modo => modo === 'resumo' ? PN.textoResumo(conteudoCompartilhar('resumo')) : PN.textoWhats(conteudoCompartilhar('tela'));
   const msgTeams = modo => modo === 'resumo' ? PN.htmlResumo(conteudoCompartilhar('resumo')) : PN.htmlTeams(conteudoCompartilhar('tela'));
   const msgSimples = modo => PN.simples(msgWhats(modo));
-  function imagemCompartilhar(modo) {
+  // quem compartilha: foto e nome do avatar do HUB (localStorage co-perfil, só neste aparelho). Só vale se a matrícula for a de quem está logado aqui.
+  function perfilDoHub() {
+    try {
+      const p = JSON.parse(localStorage.getItem('co-perfil') || 'null'), mat = cred && cred.matricula ? K.normMatricula(cred.matricula) : '';
+      return p && mat && K.normMatricula(p.mat) === mat ? PN.perfilOk(p) : null;
+    } catch (e) { return null; }
+  }
+  function imagemCompartilhar(modo, incluirPerfil = true) {
     const x = ctxCompartilhar(modo), pg = x.pg, j = PN.janela(x.P.length, x.sel, modo === 'resumo' ? x.sel : S.fim), cur = x.P[x.sel], prev = x.P[x.sel - 1];
     const c = { P: x.P, ini: j.ini, k: j.k, sel: x.sel, per: x.per, wd: x.wd, M: cur.meta, C: x.C, pil: pilha };
     const kv = numerosDe(pg, cur, prev).map(([k, v]) => [k, fmt(v)]);
     const tituloNsTxt = `NS ${x.C} MIN${pg === 'COE' ? ' · SOBRE RECEBIDAS' : pg === 'MAN' ? (manRegra2() ? '' : ' · HUMANO') : cur.temMan ? ' · COM MANOBRA' : ''}${pg === 'TOTAL' ? (cur.soCo ? ' · SÓ CO' : cur.pre > 0 && cur.row.desde ? ` · TEL DESDE ${ddmm(cur.row.desde)}` : '') : ''}`;
     return PN.svgImagem({ c, cur, prev, nomePg: x.nomePg, filtroTxt: x.per === 'DIA' && x.wd >= 0 ? ` · só ${WDP[x.wd]}` : '', fimISO: ultimoDoArquivo(), kv, tituloNs: tituloNsTxt,
       legV: pg === 'TOTAL' ? 'CO + TEL' : pg === 'MAN' && frentesPeriodo(cur.row) && manRegra2() ? 'humano + robô' : '', volRot: pg === 'MAN' ? 'MANOBRAS' : 'RECEBIDAS', ultimo: x.sel === x.P.length - 1,
-      parcial: x.P.slice(j.ini, j.ini + j.k).some(p => !p.completo) });
+      parcial: x.P.slice(j.ini, j.ini + j.k).some(p => !p.completo), perfil: incluirPerfil ? perfilDoHub() : null });
   }
   async function pngDe({ svg, w, h }) {
     const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
@@ -1007,6 +1052,7 @@
     bg.innerHTML = `<div class="sheet shr" role="dialog" aria-modal="true" aria-label="Compartilhar"><div class="shtop"><h3>Compartilhar · ${escP(NOME_PG(pagina()))}</h3><button class="shx" id="shFechar">✕ Fechar</button></div>
       <div class="seg shmodo" role="tablist" aria-label="O que compartilhar"><button role="tab" data-m="tela" class="on">O que está na tela</button><button role="tab" data-m="resumo">Resumo completo</button></div>
       <div class="hint" id="shHint" style="margin:0 0 8px"></div>
+      ${perfilDoHub() ? `<label class="shperfil"><input type="checkbox" id="shPerfil" checked> Incluir meu nome${perfilDoHub().foto ? ' e foto' : ''} na imagem</label>` : ''}
       <div class="shprev" id="shPrev"></div>
       <div class="shrow"><button class="btn sec" id="shBaixar" disabled>Baixar imagem</button><button class="btn sec" id="shCopImg" disabled>Copiar imagem</button></div>
       <div class="seg shtabs" role="tablist"><button role="tab" data-t="wa" class="on">WhatsApp</button><button role="tab" data-t="teams">Teams</button></div>
@@ -1040,7 +1086,7 @@
       q('#shPrev').innerHTML = '<div class="hint" style="padding:40px 0;text-align:center">Gerando a imagem…</div>';
       q('#shBaixar').disabled = true; q('#shCopImg').disabled = true;
       try {
-        const b = await pngDe(imagemCompartilhar(modo));
+        const b = await pngDe(imagemCompartilhar(modo, !q('#shPerfil') || q('#shPerfil').checked));
         if (!bg.isConnected || g !== geracao) return;
         if (urlPrev) URL.revokeObjectURL(urlPrev);
         blob = b; urlPrev = URL.createObjectURL(blob);
@@ -1049,6 +1095,7 @@
       } catch (e) { if (g === geracao) q('#shPrev').innerHTML = '<div class="hint" style="padding:20px 0;text-align:center">Não deu para gerar a imagem neste navegador. A mensagem continua disponível.</div>'; }
     }
     bg.querySelectorAll('.shmodo button').forEach(b => b.onclick = () => { if (modo !== b.dataset.m) { modo = b.dataset.m; atualiza(); } });
+    if (q('#shPerfil')) q('#shPerfil').onchange = atualiza;
     await atualiza();
   }
 
