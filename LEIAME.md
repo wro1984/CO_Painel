@@ -97,3 +97,8 @@ Os problemas sistêmicos também aparecem nessa visão (o MAPI entrega o texto j
 ## NS com manobra (v3.17.0)
 
 Desde 01/12/2026 o NS do **C.O.** e do **B2C** inclui as manobras (humano e robô), como no Power BI. O cartão **NS com manobra** mostra o NS geral (o da meta), o NS sem manobra (o de antes) e o NS só da manobra. As chamadas recebidas não mudam. Sem os dados da manobra no arquivo publicado, o app mostra o NS de antes.
+
+## Rede externa no NS (v3.17.2)
+
+O botão **Rede externa** (cartão logo abaixo do filtro) começa **desligado**: o NS e as atendidas aparecem **sem** a rede externa, com a etiqueta "sem rede externa". Ligando, volta o NS de antes. **O volume (chamadas recebidas) não muda: inclui sempre a rede externa.** Sem os dados da rede externa no arquivo publicado, o botão não aparece e o NS é o de antes.
+

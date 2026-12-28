@@ -12,7 +12,7 @@ Quem sai da lista de aprovados não recebe a chave nova e para de abrir os dados
 Uso (teste local):
   python ferramentas/pacote.py codigo
   python ferramentas/pacote.py montar --txt dados.txt --acesso MATRICULA:CODIGO \
-      --estado acessos_local.json --saida dados.json [--sistemas sistemas.txt] [--bases bases.json] [--manobra manobra.json] [--canais canais.json] [--manobra-ns manobra_ns.json]
+      --estado acessos_local.json --saida dados.json [--sistemas sistemas.txt] [--bases bases.json] [--manobra manobra.json] [--canais canais.json] [--manobra-ns manobra_ns.json] [--rede-externa rede_externa.json]
 
 `--sistemas` (opcional) inclui o TXT de problemas sistêmicos no campo "sistemas" do
 dados.json: mesmo formato do sistemas.txt (tabulação, cabeçalho na 1ª linha, colunas
@@ -88,7 +88,8 @@ def novo_acesso(matricula: str, codigo: str, iteracoes: int = ITERACOES) -> dict
 
 
 def montar_pacote(texto: bytes, acessos: list, iteracoes: int = ITERACOES, sistemas: bytes = None,
-                  bases: bytes = None, manobra: bytes = None, canais: bytes = None, manobra_ns: bytes = None) -> dict:
+                  bases: bytes = None, manobra: bytes = None, canais: bytes = None, manobra_ns: bytes = None,
+                  rede_externa: bytes = None) -> dict:
     if not acessos:
         raise ValueError("Nenhum acesso aprovado: ninguém conseguiria abrir os dados.")
     chave_dados = AESGCM.generate_key(bit_length=256)
@@ -116,6 +117,9 @@ def montar_pacote(texto: bytes, acessos: list, iteracoes: int = ITERACOES, siste
     if manobra_ns is not None:
         iv_n = os.urandom(12)
         pacote["manobra_ns"] = {"iv": _b64(iv_n), "ct": _b64(AESGCM(chave_dados).encrypt(iv_n, manobra_ns, None))}
+    if rede_externa is not None:
+        iv_r = os.urandom(12)
+        pacote["rede_externa"] = {"iv": _b64(iv_r), "ct": _b64(AESGCM(chave_dados).encrypt(iv_r, rede_externa, None))}
     for a in acessos:
         iv_a = os.urandom(12)
         chave = base64.b64decode(a["chave"])
@@ -139,6 +143,7 @@ def main():
     m.add_argument("--manobra", help="JSON da divisão humano × robô da Manobra (opcional, formato de ns_manobra.frentes_json no MAPI)")
     m.add_argument("--canais", help="JSON da abertura do volume do CO em voz, Vivo+ e chat (opcional, formato de ns_canais.canais_json no MAPI)")
     m.add_argument("--manobra-ns", dest="manobra_ns", help="JSON da manobra que entra no NS do C.O. (opcional, formato de ns_manobra_ns.geral_json no MAPI)")
+    m.add_argument("--rede-externa", dest="rede_externa", help="JSON do que a rede externa tira do NS (opcional, formato de ns_rede_externa.json_publicavel no MAPI)")
     a = ap.parse_args()
     if a.cmd == "codigo":
         print(novo_codigo())
@@ -174,6 +179,10 @@ def main():
     if a.manobra_ns:
         with open(a.manobra_ns, "rb") as f:
             manobra_ns = f.read()
+    rede_externa = None
+    if a.rede_externa:
+        with open(a.rede_externa, "rb") as f:
+            rede_externa = f.read()
     canais = None
     if a.canais:
         with open(a.canais, "rb") as f:
@@ -183,7 +192,7 @@ def main():
         with open(a.sistemas, "rb") as f:
             sistemas = f.read()
     with open(a.saida, "w", encoding="utf-8") as f:
-        json.dump(montar_pacote(texto, acessos, a.iteracoes, sistemas, bases, manobra, canais, manobra_ns), f, ensure_ascii=False)
+        json.dump(montar_pacote(texto, acessos, a.iteracoes, sistemas, bases, manobra, canais, manobra_ns, rede_externa), f, ensure_ascii=False)
     print(f"{a.saida}: {len(texto)} bytes de dados"
           + (f", {len(sistemas)} bytes de sistemas" if sistemas is not None else "")
           + f", {len(acessos)} acesso(s).")

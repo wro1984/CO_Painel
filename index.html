@@ -393,6 +393,11 @@ table.fr-tab .fr-v{display:block;font:11px system-ui;color:var(--ink3);margin-to
 /* v3.15.0: cards da aba B2C (Acionamentos, recebidas por frente, Manobra Off) */
 .ac-v{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:4px 0 10px}
 .ac-v b{font-size:36px;font-weight:780;font-variant-numeric:tabular-nums;line-height:1.05;color:var(--ink)}
+.cardre .rehd{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px}
+.cardre .rehd h2{margin-bottom:2px}
+.reswitch{width:48px;height:28px;border-radius:14px;border:1px solid var(--line);background:var(--line);position:relative;padding:0;flex:none;cursor:pointer;min-width:0;-webkit-tap-highlight-color:transparent;transition:background .15s}
+.reswitch i{position:absolute;top:2px;left:2px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:left .15s}
+.reswitch.on{background:var(--p700);border-color:var(--p700)} .reswitch.on i{left:22px}
 .tri{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .tri .bx{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 8px 10px 13px;box-shadow:var(--sh);position:relative;overflow:hidden;text-align:left;font:inherit;color:inherit;min-width:0;width:auto}
 .tri .bx::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--p700)}
@@ -429,6 +434,7 @@ table.fr-tab .fr-v{display:block;font:11px system-ui;color:var(--ink3);margin-to
 <script src="frentes.js"></script>
 <script src="canais.js"></script>
 <script src="manobra_ns.js"></script>
+<script src="rede_externa.js"></script>
 <script src="consolidado.js"></script>
 <script src="app.js"></script>
 </body>

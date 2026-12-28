@@ -55,6 +55,8 @@ IPTBM (Oracle) ──► MAPI (servidor interno) ──► dados.json CRIPTOGRAF
    - campo **opcional** `manobra_ns:{iv,ct}` (desde a v3.17.0): JSON da **manobra que entra no NS do C.O.** (`{v:1, inicio, ate, corte_min, dias:[{d, h:[qtd, até5], r:[qtd, até5]}]}`; `h` = humano, `r` = robô,
      por dia de finalização), cifrado com a **mesma chave** de `dados` e um `iv` próprio. Vem do MAPI (`ns_manobra_ns.geral_json`, view do analista no .242). **Muda o NS exibido do C.O. e do B2C** (ver abaixo),
      mas **não o TXT**: `manobra_ns.js` refaz o ajuste na memória (`rowsAtual()`). Sem o campo ou com formato desconhecido o app mostra o NS de antes. O campo fica guardado no aparelho (registro `manobra_ns`) e é apagado na saída;
+   - campo **opcional** `rede_externa:{iv,ct}` (desde a v3.17.2): JSON do que a **rede externa** (skills `*_REDE_EXTERNA`) tem **dentro do NS** de cada dia (`{v:1, inicio, ate, corte_min, dias:[{d, co:[atendidas, até5], tel:[atendidas, até5]}]}`),
+     cifrado com a **mesma chave** de `dados` e um `iv` próprio. Vem do MAPI (`ns_rede_externa.json_publicavel`, só publicado com `NS_PAINEL_REDE_EXTERNA=1`). Sem o campo o botão nem aparece e nada muda (ver "Rede externa no NS" abaixo);
    - campo **opcional** `hub:{acessos:{id_hub:{salt, iv, ct}}}` (desde a v3.8.0, login único): a chave dos dados embrulhada
      com a chave do **HUB dos apps** de quem tem o NS Painel no perfil. `id_hub` = SHA-256 de `"hub:" + MATRÍCULA`, `salt`
      = o do HUB. O app lê a credencial que o HUB guardou no IndexedDB `co-hub-acesso` (mesmo endereço) e **só lê**:
@@ -92,6 +94,7 @@ acima valem também aqui (nunca editar o `dados.json`, nunca commitar dados aber
 | Tela de login | `renderLogin()` em `app.js` |
 | Card de problemas sistêmicos (matriz, lista, detalhe) | `sistemas.js` (dados: `sistemasDoPacote()` em `app.js`) |
 | Bloco "Quem atendeu na Manobra" (humano × robô × total) e os rótulos "· humano" dos cartões da Manobra | `cardFrentes()` e `frentesPeriodo()` em `app.js`; leitura, soma e conferência em `frentes.js` (testes: `node --test ferramentas/frentes.test.js`); estilo `.frentes`/`.fr-*` no `index.html` |
+| Rede externa dentro do NS (botão, conta, cartão "Rede externa") | `rede_externa.js` (conta, testes: `node --test ferramentas/rede_externa.test.js`); ligação em `rowsAtual()`, `cardRedeExterna()` e `trocarRedeExterna()` em `app.js` |
 | Manobra dentro do NS do C.O. (conta, cobertura, cartão "NS com manobra") | `manobra_ns.js` (conta, testes: `node --test ferramentas/manobra_ns.test.js`); ligação em `rowsAtual()` e `cardNsManobra()` em `app.js`; consolidado em `consolidado.js` |
 | Bloco "Atualização das bases" e a etiqueta "base desatualizada" | `cardBases()`, `basesDoPacote()` e `tagConsolida()` em `app.js`; estilo `.bases-card` e `.prov` no `index.html` |
 | **Ordem, colunas ou regra dos dados que vêm do banco** | **não é aqui**: é a consulta `sql/ns_painel_nivel_servico.sql` no repositório do MAPI |
@@ -232,3 +235,12 @@ marcado com `soCo`/`pre` (dia, semana ou mês inteiramente antes da TEL: `soCo`;
 - As partes `co` e `tel` (cards CO × TEL, Acionamentos, chamadas por frente, canais) continuam **só dos dias da TEL** (`diasTel`; `canais.js`/`frentes.js` comparam com `diasTel`). Período `soCo`: sem esses cards.
 - Etiqueta no KPI do NS: "só C.O." ou "TEL desde dd/mm" (`tagTel()` em `app.js`). A manobra no NS (`man`/`sem`) vale também nos dias de antes da TEL (é do C.O.).
 - O e-mail faz o mesmo (`ns_email.consolidar_b2c`: `INICIO_TEL`, `PRE_TEL`). Mudou aqui? Mude lá.
+
+## Rede externa no NS (desde a v3.17.2; decisão de 28/12/2026)
+
+O NS **sem** a rede externa é o que o botão **"Rede externa"** mostra por padrão (**desligado** = fora do NS). Ligado, o NS volta a incluí-la. A escolha fica no aparelho (`localStorage` `ns-rede-externa`); no modo `?mapi` (iframe) o padrão vale sempre.
+- **Só NS e atendidas.** O **volume** (chamadas recebidas) **continua com a rede externa** (a view do volume não separa a skill): o cartão diz isso em linha fixa, e o KPI do NS ganha a etiqueta "sem rede externa", assim como as mensagens de compartilhar e a imagem. Volume: tratamento depois, com decisão do time.
+- `rede_externa.js` (puro, Node e navegador): `ler`, `somar` (só com o período inteiro dentro da janela do campo; dia sem registro dentro da janela = zero), `aplicar` (copia as linhas do C.O. `B2C` e da TEL `B2C_TEL` subtraindo atendidas e atendidas no corte; **não altera as de entrada**), `comparar` (para o cartão: NS com e sem, peso). Período que o campo não cobre inteiro, ou cuja conta não fecha, fica com o NS de antes e `reSem = true`.
+- Ordem em `rowsAtual()`: **rede externa → manobra → consolidado** (são somas). O consolidado (B2C) soma C.O. e TEL já sem a rede externa.
+- **A mesma conta existe no MAPI** (`ns_rede_externa.calcular`); o e-mail do NS ainda **não** tem a mudança (fica para depois), nem o HML (`hml/ns/`).
+- Teste em tela: `dados_teste.py --tel-desde` + JSON inventado + `ferramentas/pacote.py --rede-externa`. Dado inventado sempre: o repositório é público.
