@@ -1,7 +1,7 @@
 /* NS Painel — app (v3.2: dados criptografados publicados pelo MAPI, com acesso aprovado) */
 (function () {
   'use strict';
-  const APP_VERSION = '3.17.1';
+  const APP_VERSION = '3.17.2';
   const P = window.NSData;
   const K = window.NSCripto;
   // Problemas sistêmicos (sistemas.js): só com a mesma versão do app (evita misturar arquivos de versões diferentes)
@@ -9,6 +9,7 @@
   const FRT = window.NSFrentes && window.NSFrentes.VERSAO === APP_VERSION ? window.NSFrentes : null;   // Manobra: humano × robô
   const CAN = window.NSCanais && window.NSCanais.VERSAO === APP_VERSION ? window.NSCanais : null;   // abertura do CO: voz, Vivo+ e chat
   const MNS = window.NSManobraNs && window.NSManobraNs.VERSAO === APP_VERSION ? window.NSManobraNs : null;   // manobra dentro do NS do C.O. (regra de 01/12/2026)
+  const RE = window.NSRedeExterna && window.NSRedeExterna.VERSAO === APP_VERSION ? window.NSRedeExterna : null;   // rede externa dentro do NS (botão "Rede externa")
   const CONS = window.NSConsolidado && window.NSConsolidado.VERSAO === APP_VERSION ? window.NSConsolidado : null;   // aba Consolidado (C.O. + TEL)
   const $ = s => document.querySelector(s);
   const main = $('#main');
@@ -68,7 +69,7 @@
   if (!MODO_MAPI) try { localStorage.removeItem('ns-modo'); } catch (e) {}   // limpa o modo que versões anteriores guardavam
 
   async function reload() {
-    snaps = (await dbAll()).filter(s => s.id !== SIS_ID && s.id !== MNS_ID).sort((a, b) => (b.dataRef || '').localeCompare(a.dataRef || '') || b.id - a.id);
+    snaps = (await dbAll()).filter(s => s.id !== SIS_ID && s.id !== MNS_ID && s.id !== RE_ID).sort((a, b) => (b.dataRef || '').localeCompare(a.dataRef || '') || b.id - a.id);
   }
   // O painel mostra SOMENTE o TXT mais recente (snaps[0]), exatamente como ele está:
   // nada de completar com períodos de arquivos anteriores (eles ficam só no Histórico).
@@ -95,12 +96,15 @@
   // linhas do arquivo atual + as do segmento virtual CONSOLIDADO (só na memória, nunca gravadas); refeito quando o arquivo muda
   // Manobra dentro do NS (manobra_ns.js): as linhas do C.O. (B2C) chegam com a manobra somada às atendidas e às atendidas no corte; o consolidado soma
   // o C.O. já ajustado. O TXT e o que está gravado no aparelho NÃO mudam: o ajuste é refeito aqui, na memória, quando o arquivo ou o campo muda.
-  let consDe = null, consInfo = null, consRows = [], baseRows = [];
+  // Rede externa (rede_externa.js): com o botão DESLIGADO (o padrão) ela é tirada das atendidas e do corte do C.O. e da TEL ANTES da manobra e do consolidado
+  // (são somas: a ordem não muda o resultado). Vale só para o NS e as atendidas: o VOLUME continua com a rede externa.
+  let consDe = null, consInfo = null, consRe = null, consInc = null, consRows = [], baseRows = [];
   function rowsAtual() {
     const atual = snaps[0]; if (!atual) return [];
-    if (consDe !== atual || consInfo !== manobraNsInfo) {
-      consDe = atual; consInfo = manobraNsInfo;
-      baseRows = MNS && manobraNsInfo ? MNS.aplicar(atual.rows, manobraNsInfo) : atual.rows;
+    if (consDe !== atual || consInfo !== manobraNsInfo || consRe !== redeExternaInfo || consInc !== incluirRE) {
+      consDe = atual; consInfo = manobraNsInfo; consRe = redeExternaInfo; consInc = incluirRE;
+      const semRE = RE && redeExternaInfo && !incluirRE ? RE.aplicar(atual.rows, redeExternaInfo) : atual.rows;
+      baseRows = MNS && manobraNsInfo ? MNS.aplicar(semRE, manobraNsInfo) : semRE;
       consRows = CONS ? CONS.consolidar(baseRows) : [];
     }
     return consRows.length ? baseRows.concat(consRows) : baseRows;
@@ -224,6 +228,7 @@
     await frentesDoPacote(b.pacote).catch(() => {});
     await canaisDoPacote(b.pacote).catch(() => {});
     await manobraNsDoPacote(b.pacote).catch(() => {});
+    await redeExternaDoPacote(b.pacote).catch(() => {});
     const { text } = P.decode(bytes);
     const pr = P.parse(text);
     const lm = b.lm || (b.pacote.gerado_em ? Date.parse(b.pacote.gerado_em) : null);
@@ -248,7 +253,7 @@
     try { await K.apagarCred(); } catch (e) {}
     try { for (const s of snaps) await dbDel(s.id); } catch (e) {}
     await apagarSistemas();
-    basesInfo = null; frentesInfo = null; canaisInfo = null; manobraNsInfo = null;
+    basesInfo = null; frentesInfo = null; canaisInfo = null; manobraNsInfo = null; redeExternaInfo = null;
     cred = null; snaps = []; preview = null; pubStatus = null;
     loginMsg = motivo || '';
     render();
@@ -304,6 +309,7 @@
         await frentesDoPacote(pacoteLogin.pacote).catch(() => {});
         await canaisDoPacote(pacoteLogin.pacote).catch(() => {});
         await manobraNsDoPacote(pacoteLogin.pacote).catch(() => {});
+        await redeExternaDoPacote(pacoteLogin.pacote).catch(() => {});
         pacoteLogin = null;
         toast('Acesso liberado neste aparelho ✓');
         go(snaps.length ? 'painel' : 'dados');
@@ -389,6 +395,7 @@
     sisDados = null; sisHash = null; sisAviso = '';
     try { await dbDel(SIS_ID); } catch (e) {}
     await apagarManobraNs();
+    await apagarRedeExterna();
   }
   // ---------- Atualização das bases ----------
   // Campo opcional "bases" do dados.json (cifrado com a mesma chave): até quando cada base que compõe o NS tem dado.
@@ -499,6 +506,43 @@
     if (mudou) redesenharPainel();
   }
   function manobraNsDoMapi(texto) { manobraNsInfo = MNS && texto != null && String(texto).trim() !== '' ? MNS.ler(texto) : null; }
+  // ---------- Rede externa dentro do NS (rede_externa.js) ----------
+  // Campo opcional "rede_externa" do dados.json (mesma chave): o que a rede externa tem dentro do NS de cada dia (atendidas e no corte, C.O. e TEL). O MAPI só o
+  // publica com o interruptor NS_PAINEL_REDE_EXTERNA ligado; sem o campo o botão nem aparece e o NS é o de antes. Como é o NS (o número principal), o campo fica
+  // guardado no aparelho (registro 'rede_externa') para o NS aberto sem internet ser o MESMO do online; apagado na saída ou quando o acesso é removido.
+  // O botão "Rede externa" começa DESLIGADO (NS sem a rede externa); a escolha fica neste aparelho (não na visão do MAPI). Vale SÓ para o NS e as atendidas.
+  const RE_ID = 'rede_externa';
+  let redeExternaInfo = null;
+  let incluirRE = (() => { try { return !MODO_MAPI && localStorage.getItem('ns-rede-externa') === '1'; } catch (e) { return false; } })();
+  async function carregarRedeExternaSalva() {
+    if (!RE) return;
+    try { const r = await dbGet(RE_ID); if (r && r.texto) redeExternaInfo = RE.ler(r.texto); } catch (e) {}
+  }
+  async function apagarRedeExterna() {
+    redeExternaInfo = null;
+    try { await dbDel(RE_ID); } catch (e) {}
+  }
+  async function redeExternaDoPacote(pacote) {
+    if (!cred || !RE) return;
+    let bytes;
+    try { bytes = await K.abrirRedeExterna(pacote, cred); }
+    catch (e) { return; }                                   // acesso perdido é tratado na abertura dos dados
+    const texto = bytes ? P.decode(bytes).text : null;
+    const novo = texto ? RE.ler(texto) : null;
+    if (novo) { try { await dbPut({ id: RE_ID, texto, em: Date.now() }); } catch (e) { /* não gravou: vale só nesta sessão */ } }
+    else { try { await dbDel(RE_ID); } catch (e) {} }       // o MAPI parou de publicar (interruptor desligado) ou formato desconhecido: volta ao NS de antes
+    const mudou = JSON.stringify(novo) !== JSON.stringify(redeExternaInfo);
+    redeExternaInfo = novo;
+    if (mudou) redesenharPainel();
+  }
+  function redeExternaDoMapi(texto) { redeExternaInfo = RE && texto != null && String(texto).trim() !== '' ? RE.ler(texto) : null; }
+  const reSegmento = sg => sg === 'CONSOLIDADO' || sg === 'B2C' || sg === 'B2C_TEL';
+  const reAplicada = () => !!(RE && redeExternaInfo && !incluirRE && reSegmento(segAtual()));       // o NS que a tela mostra está SEM a rede externa
+  function trocarRedeExterna(incluir) {
+    incluirRE = !!incluir;
+    if (!MODO_MAPI) try { localStorage.setItem('ns-rede-externa', incluirRE ? '1' : '0'); } catch (e) {}
+    redesenharPainel();
+  }
   // ---------- Canais do CO: voz, Vivo+ e chat (canais.js) ----------
   // Campo opcional "canais" do dados.json (mesma chave): abre as chamadas recebidas do CO como o PBI. Só informa; some se não bater com o volume do C.O.
   let canaisInfo = null;
@@ -883,6 +927,7 @@
     // filtro por dia da semana: tocar liga; tocar no mesmo de novo ou no ✕ desliga
     main.querySelectorAll('.wdf button[data-wd]').forEach(b => b.onclick = () => { const w = +b.dataset.wd; setFiltroDia(filtroDia === w ? null : w); });
     if ($('#bWdx')) $('#bWdx').onclick = () => setFiltroDia(null);
+    if ($('#bRe')) $('#bRe').onclick = () => trocarRedeExterna(!incluirRE);
     bindTaps(items);
     if (SIS) SIS.ligar(main, { dados: sisDados, items, rerender: redesenharPainel, toggleSel });
   }
@@ -927,6 +972,27 @@
       ${sg === 'CONSOLIDADO' ? '' : `<div class="cons" role="button" tabindex="0" data-seg="CONSOLIDADO" aria-label="Abrir o B2C (C.O. + TEL)"><span style="white-space:nowrap">B2C</span><span><b>${fmtPct(c.ns)}</b> C.O. + TEL ${dC ? '· ' + dC : ''} ›</span></div>`}
       <div class="dica2">Meta ${p1(metaDe(co))}% · toque num card para abrir o detalhe do CO ou da TEL${sg === 'CONSOLIDADO' ? '' : ', ou no B2C'}</div></div>`;
   }
+
+  // Rede externa (rede_externa.js): o botão e a explicação. Só aparece se o MAPI publicou o campo "rede_externa". O botão começa DESLIGADO (o NS sem a rede externa).
+  // VALE SÓ PARA O NS E AS ATENDIDAS: o volume (chamadas recebidas) inclui sempre a rede externa, e o cartão diz isso para ninguém entender errado.
+  function infoRE(cur) {
+    const sg = segAtual();
+    return RE && redeExternaInfo && cur && reSegmento(sg) ? RE.comparar(cur, redeExternaInfo, sg, reAplicada(), RE.refDe(rowsAtual())) : null;
+  }
+  function cardRedeExterna(cur) {
+    if (!RE || !redeExternaInfo || !cur || !reSegmento(segAtual())) return '';
+    const c = infoRE(cur), rot = esc(P.rotulo(cur, modo !== 'DIA'));
+    const sw = `<button type="button" class="reswitch${incluirRE ? ' on' : ''}" id="bRe" role="switch" aria-checked="${incluirRE}" aria-label="Incluir a rede externa no NS"><i></i></button>`;
+    let corpo;
+    if (!c) corpo = `<div class="small">A rede externa deste período ainda não chegou completa: o NS mostrado <b>inclui</b> a rede externa.</div>`;
+    else if (incluirRE) corpo = `<div class="small">NS <b>com</b> rede externa: <b>${fmtPct(c.nsCom)}</b> · sem ela seria <b>${fmtPct(c.nsSem)}</b>. A rede externa são <b>${fmtInt(c.atend)}</b> atendidas${c.pesoAtend != null ? ` (${p1(c.pesoAtend)}% das atendidas)` : ''}.</div>`;
+    else corpo = `<div class="small">NS <b>sem</b> rede externa: <b>${fmtPct(c.nsSem)}</b> · com ela era <b>${fmtPct(c.nsCom)}</b>. Saíram <b>${fmtInt(c.atend)}</b> atendidas${c.pesoAtend != null ? ` (${p1(c.pesoAtend)}% das atendidas)` : ''}.</div>`;
+    return `<div class="card cardre"><div class="rehd"><div><h2>Rede externa · ${rot}</h2><div class="small muted">${incluirRE ? 'Incluída no NS' : 'Fora do NS'} · toque no botão para ${incluirRE ? 'tirar' : 'incluir'}</div></div>${sw}</div>
+      ${corpo}
+      <div class="small muted" style="margin-top:6px"><b>Vale só para o NS e as atendidas.</b> O volume (chamadas recebidas) <b>inclui sempre</b> a rede externa.</div></div>`;
+  }
+  const tagRE = cur => reAplicada() && infoRE(cur) ? ' <span class="prov">sem rede externa</span>' : '';       // etiqueta nos números do NS quando a rede externa está fora
+  const sufixoRE = () => reAplicada() ? ' · sem rede externa' : '';                                              // título das mensagens e da imagem
 
   // NS com manobra (regra do analista, 01/12/2026), só no C.O. e no B2C (C.O. + TEL): o NS GERAL (o da meta, acima) já leva as manobras (humano + robô) nas
   // atendidas e no corte; aqui aparecem ao lado o NS SEM manobra (voz e chat, o de antes) e o NS só da manobra, ambos só informativos. Sem o campo
@@ -1041,7 +1107,7 @@
     const sNs = dPP == null ? 'sem período anterior' : `${pp(dPP)}${vsPrev}`;
     const dMeta = cur.ns == null ? null : difPP(cur.ns, cur.meta);
     const k = `
-        <div class="${kc} kns"><div class="l">NS ${corteAtual()} min${hum}${cur.man ? ' · com manobra' : ''}${tagTel(cur)}${tagConsolida(selRow)}</div><div class="v">${fmtPct(cur.ns)}</div><div class="s">${sNs}</div></div>
+        <div class="${kc} kns"><div class="l">NS ${corteAtual()} min${hum}${cur.man ? ' · com manobra' : ''}${tagTel(cur)}${tagRE(cur)}${tagConsolida(selRow)}</div><div class="v">${fmtPct(cur.ns)}</div><div class="s">${sNs}</div></div>
         <div class="${kc} kvol"><div class="l">${rotVol}${hum}${tagConsolida(selRow)}</div><div class="v">${fmtInt(cur.volume)}</div><div class="s">${sVol}</div></div>
         <div class="${kc} kdist"><div class="l">Distância da meta</div><div class="v">${dMeta == null ? '—' : pp(dMeta)}</div><div class="s">${cur.status ? `<span class="pill ${cur.status}">${stNome(cur.status)}</span>` : ''}</div></div>
         <div class="${kc} kper"><div class="l">${t === 'DIA' && filtroDia != null && !selRow ? WD_ULTIMO[filtroDia] : tituloPeriodo(t, !!selRow)}</div><div class="v">${esc(valorPeriodo(cur))}</div><div class="s">${situacaoPeriodo(cur)}</div></div>`;
@@ -1061,6 +1127,7 @@
       ${cardCoTel(cur, prev)}
       <div class="kpis">${k}</div>
       ${filtro}
+      ${cardRedeExterna(cur)}
       ${cardNsManobra(cur, prev)}
       ${cardsB2C(cur, prev)}
       ${cardFrentes(t, items, cur)}
@@ -1308,7 +1375,9 @@
     return `${String(d).padStart(2, '0')}-${String(d2).padStart(2, '0')}/${MES_ABR[m2 - 1]}${ast}`;
   }
   // " · com manobra" no título da mensagem quando os NS dela já levam a manobra (C.O. e B2C)
-  const sufixoManobra = () => [...periodos().values()].some(r => r.man) ? ' · com manobra' : '';
+  const sufixoManobra = () => ([...periodos().values()].some(r => r.man) ? ' · com manobra' : '') + sufixoRE();
+  // a mensagem mostra as chamadas RECEBIDAS (com a rede externa) ao lado do NS: com a rede externa fora do NS, a última linha avisa
+  const notaRE = () => reAplicada() ? 'NS sem a rede externa; as chamadas recebidas incluem a rede externa.' : '';
   // conteúdo da mensagem, independente do formato (WhatsApp / Teams)
   function conteudoMsg() {
     const all = [...periodos().values()].sort((a, b) => a.ordem.localeCompare(b.ordem));
@@ -1334,6 +1403,7 @@
       L.push('', `*${b.titulo}*`, ...b.linhas.map(x => `▫️ ${x.lab.padEnd(lw)} → ${x.num.padStart(nw)} | *${x.ns}*`));
     }
     if (c.parcial) L.push('', '* _parcial_');
+    if (notaRE()) L.push('', '_' + notaRE() + '_');
     L.push('', 'Fonte: ' + APP_URL);   // uma linha só: evita o "Ler mais" do WhatsApp esconder o link
     return L.join('\n');
   }
@@ -1352,6 +1422,7 @@
       h += '</tbody></table>';
     }
     if (c.parcial) h += '<p>* <i>parcial</i></p>';
+    if (notaRE()) h += `<p><i>${esc(notaRE())}</i></p>`;
     h += `<p>Fonte: <a href="${APP_URL}">${APP_URL}</a></p></div>`;
     return h;
   }
@@ -1364,6 +1435,7 @@
       L.push('', b.titulo, ...b.linhas.map(x => `▫️ ${x.lab.padEnd(lw)} → ${x.num.padStart(nw)} | ${x.ns}`));
     }
     if (c.parcial) L.push('', '* parcial');
+    if (notaRE()) L.push('', notaRE());
     L.push('', 'Fonte: ' + APP_URL);
     return L.join('\n');
   }
@@ -1422,7 +1494,7 @@
   <rect width="${W}" height="${H}" fill="${PAL.bg}"/>
   <rect width="${W}" height="200" fill="url(#hd)"/>
   ${T(60, 92, 52, `NS ${corteAtual()} min · ${nomeSeg(segAtual())} Suporte`, { w: 800, f: '#FFFFFF' })}
-  ${T(60, 146, 29, `Nível de serviço diário · dados até ${fmtData(d.dataRef || c.inicio)}`, { f: '#FFFFFF', op: .88 })}
+  ${T(60, 146, 29, `Nível de serviço diário${sufixoRE()} · dados até ${fmtData(d.dataRef || c.inicio)}`, { f: '#FFFFFF', op: .88 })}
   <rect x="48" y="236" width="984" height="300" rx="28" fill="${PAL.card}" stroke="${PAL.line}" stroke-width="2"/>
   ${T(92, 300, 30, `Último dia · ${P.rotulo(c)} · ${['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'][d.wd(c)]}`, { f: PAL.ink2 })}
   ${T(88, 418, 112, pct1(c.ns), { w: 800 })}
@@ -1600,11 +1672,11 @@
     window.addEventListener('message', e => {
       if (e.source !== window.parent || !e.data || e.data.tipo !== 'co-painel:dados') return;
       const d = e.data;
-      if (d.erro) { snaps = []; sistemasDoMapi(null); frentesDoMapi(null); canaisDoMapi(null); manobraNsDoMapi(null); mapiInfo = { erro: d.erro }; render(); return; }
+      if (d.erro) { snaps = []; sistemasDoMapi(null); frentesDoMapi(null); canaisDoMapi(null); manobraNsDoMapi(null); redeExternaDoMapi(null); mapiInfo = { erro: d.erro }; render(); return; }
       const texto = String(d.texto || '');
       const pr = P.parse(texto);
       if (pr.erros.length) {
-        snaps = []; sistemasDoMapi(null); frentesDoMapi(null); canaisDoMapi(null); manobraNsDoMapi(null);
+        snaps = []; sistemasDoMapi(null); frentesDoMapi(null); canaisDoMapi(null); manobraNsDoMapi(null); redeExternaDoMapi(null);
         mapiInfo = { erro: `Os dados têm ${pr.erros.length} erro(s): ` + pr.erros.slice(0, 3).map(x => x.msg).join(' · ') };
       } else {
         snaps = [montarSnap(pr, P.hash(texto), 'publicado', 'MAPI', d.publicadoEm ? Date.parse(d.publicadoEm) : Date.now())];
@@ -1613,6 +1685,7 @@
         frentesDoMapi(d.manobra);
         canaisDoMapi(d.canais);
         manobraNsDoMapi(d.manobra_ns);
+        redeExternaDoMapi(d.rede_externa);
         mapiInfo = { origem: d.origem || '' };
       }
       sel = null; render();
@@ -1621,7 +1694,7 @@
     window.parent.postMessage({ tipo: 'co-painel:pronto', versao: APP_VERSION }, '*');
   } else (async () => {
     // login único: sem acesso próprio, usa o do HUB (quem já entrou no HUB neste aparelho não digita de novo)
-    try { cred = await K.lerCred(); if (!cred) cred = await K.lerCredHub(); await reload(); await carregarSistemasSalvos(); await carregarManobraNsSalva(); } catch (e) { main.innerHTML = `<div class="card"><div class="banner bad">Erro ao abrir os dados: ${esc(e.message)}</div></div>`; return; }
+    try { cred = await K.lerCred(); if (!cred) cred = await K.lerCredHub(); await reload(); await carregarSistemasSalvos(); await carregarManobraNsSalva(); await carregarRedeExternaSalva(); } catch (e) { main.innerHTML = `<div class="card"><div class="banner bad">Erro ao abrir os dados: ${esc(e.message)}</div></div>`; return; }
     if (!cred && snaps.length) { for (const s of snaps) await dbDel(s.id).catch(() => {}); snaps = []; }  // dados sem acesso: não ficam
     if (!cred) await apagarSistemas();
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});

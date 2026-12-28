@@ -147,6 +147,7 @@
   const abrirManobra = (pacote, cred) => abrirCampo(pacote, cred, 'manobra', 'humano × robô da Manobra');
   const abrirCanais = (pacote, cred) => abrirCampo(pacote, cred, 'canais', 'voz, Vivo+ e chat');
   const abrirManobraNs = (pacote, cred) => abrirCampo(pacote, cred, 'manobra_ns', 'manobra no NS');
+  const abrirRedeExterna = (pacote, cred) => abrirCampo(pacote, cred, 'rede_externa', 'rede externa no NS');
 
   // ---------- credencial no aparelho (IndexedDB guarda CryptoKey sem expor a chave) ----------
   const DB = 'co-painel-acesso', ST = 'cred';
@@ -170,6 +171,6 @@
   const salvarCred = c => op('readwrite', s => s.put(c, 'atual'));
   const apagarCred = () => op('readwrite', s => s.delete('atual'));
 
-  const api = { entrar, abrir, abrirSistemas, abrirBases, abrirManobra, abrirCanais, abrirManobraNs, lerCred, lerCredHub, salvarCred, apagarCred, idDe, normMatricula, normCodigo, codigoValido, ALFABETO };
+  const api = { entrar, abrir, abrirSistemas, abrirBases, abrirManobra, abrirCanais, abrirManobraNs, abrirRedeExterna, lerCred, lerCredHub, salvarCred, apagarCred, idDe, normMatricula, normCodigo, codigoValido, ALFABETO };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.NSCripto = api;
 })(typeof self !== 'undefined' ? self : this);
