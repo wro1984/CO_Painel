@@ -14,7 +14,7 @@
  */
 (function (root) {
   'use strict';
-  const VERSAO = '3.17.2';
+  const VERSAO = '3.17.3';
   const SEGMENTO = 'CONSOLIDADO', CO = 'B2C', TEL = 'B2C_TEL';
   const segDe = r => r.segmento || CO;
   const ns4 = (a, b) => b > 0 ? Math.round(a / b * 10000) / 10000 : null;

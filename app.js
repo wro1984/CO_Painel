@@ -1,7 +1,7 @@
 /* NS Painel — app (v3.2: dados criptografados publicados pelo MAPI, com acesso aprovado) */
 (function () {
   'use strict';
-  const APP_VERSION = '3.17.2';
+  const APP_VERSION = '3.17.3';
   const P = window.NSData;
   const K = window.NSCripto;
   // Problemas sistêmicos (sistemas.js): só com a mesma versão do app (evita misturar arquivos de versões diferentes)
@@ -991,7 +991,10 @@
       ${corpo}
       <div class="small muted" style="margin-top:6px"><b>Vale só para o NS e as atendidas.</b> O volume (chamadas recebidas) <b>inclui sempre</b> a rede externa.</div></div>`;
   }
-  const tagRE = cur => reAplicada() && infoRE(cur) ? ' <span class="prov">sem rede externa</span>' : '';       // etiqueta nos números do NS quando a rede externa está fora
+  // Etiqueta "sem rede externa" no KPI do NS: DESLIGADA a pedido (29/12/2026) até ajustar com o analista; a regra da rede externa segue valendo (cartão e botão continuam).
+  // Para voltar com a etiqueta: MOSTRAR_TAG_RE = true.
+  const MOSTRAR_TAG_RE = false;
+  const tagRE = cur => MOSTRAR_TAG_RE && reAplicada() && infoRE(cur) ? ' <span class="prov">sem rede externa</span>' : '';
   const sufixoRE = () => reAplicada() ? ' · sem rede externa' : '';                                              // título das mensagens e da imagem
 
   // NS com manobra (regra do analista, 01/12/2026), só no C.O. e no B2C (C.O. + TEL): o NS GERAL (o da meta, acima) já leva as manobras (humano + robô) nas
